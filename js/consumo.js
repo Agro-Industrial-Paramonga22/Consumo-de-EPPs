@@ -152,10 +152,11 @@
         }
       });
 
-      $('ms-dropdown-meses').addEventListener('change', function(e) {
+            $('ms-dropdown-meses').addEventListener('change', function(e) {
         if (e.target.type === 'checkbox') {
           st.meses = Array.from(this.querySelectorAll('input:checked')).map(cb => cb.value);
           llenarMeses(); 
+          actualizarSelectoresDependientes(); // <--- NUEVO: Actualiza los combos
           render();
         }
       });
@@ -164,6 +165,7 @@
         st.anio = this.value;
         st.meses = []; 
         llenarMeses(); 
+        actualizarSelectoresDependientes(); // <--- NUEVO: Actualiza los combos
         render();
       });
 
@@ -173,23 +175,56 @@
         window._tBuscar = setTimeout(render, 160);
       });
 
-      $('b-limpiar').addEventListener('click', function () {
+               $('b-limpiar').addEventListener('click', function () {
         st.buscarPersona = st.anio = '';
         st.meses = [];
         $('f-anio').value = '';
         $('f-buscar-persona').value = ''; 
         llenarMeses();
-        if (CASCADA) CASCADA.limpiar();
-        else render();
+        
+        if (CASCADA) {
+          CASCADA.registros = PERSONAS; // <--- NUEVO: Restaurar todos los registros
+          CASCADA.limpiar();
+        } else {
+          render();
+        }
       });
     }
 
     actualizarSelectoresDependientes();
   }
 
-  function actualizarSelectoresDependientes() {
+      function actualizarSelectoresDependientes() {
     if (!CASCADA) return;
-    CASCADA.registros = PERSONAS;   // la referencia cambia cuando termina la descarga
+    
+    // 1. Filtrar los registros base según el año y meses seleccionados
+    let registrosFiltrados = PERSONAS;
+    
+    if (st.anio || st.meses.length > 0) {
+      const mesesAMostrar = mesesVisibles();
+      registrosFiltrados = PERSONAS.filter(p => {
+        return mesesAMostrar.some(m => (p.meses[m] || 0) > 0);
+      });
+    }
+
+    // 2. NUEVO: Limpiar las secciones y CECOs que en realidad son Gerencias
+    // Creamos una copia de los datos solo para los combos, sin afectar la tabla
+    const registrosParaCombos = registrosFiltrados.map(p => {
+      let copia = { ...p };
+      
+      // Si el CECO o la SECCIÓN son iguales a la Gerencia, o contienen la palabra "GERENCIA", los vaciamos
+      if (copia.seccion && (copia.seccion.toUpperCase().includes('GERENCIA') || copia.seccion === copia.gerencia)) {
+        copia.seccion = ''; 
+      }
+      if (copia.ceco && (copia.ceco.toUpperCase().includes('GERENCIA') || copia.ceco === copia.gerencia)) {
+        copia.ceco = ''; 
+      }
+      
+      return copia;
+    });
+
+    // 3. Pasamos los datos limpios a la Cascada
+    CASCADA.registros = registrosParaCombos;
     CASCADA.recalcular();
   }
 

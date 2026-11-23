@@ -90,11 +90,6 @@ window.ETL = (function () {
     return idx;
   }
 
-  /* --- Nombres canónicos de gerencia -----------------------------------
-     El maestro histórico trae la misma gerencia con nombre largo y con
-     nombre corto. Si eso entra tal cual, el filtro muestra la gerencia
-     duplicada. Se unifican al nombre corto, que es el que ya usan las
-     secciones cargadas.                                              */
   const GERENCIAS_CANON = {
     'GERENCIA DE ADMINISTRACION Y FINANZAS': 'GERENCIA DE ADM Y FINANZAS',
     'GERENCIA LEGAL Y RELACIONES LABORALES': 'GERENCIA LEGAL Y RELAC LABORAL',
@@ -108,20 +103,19 @@ window.ETL = (function () {
     return GERENCIAS_CANON[clave] || String(g).trim();
   }
 
-  /* --- Sección de un centro de costo -----------------------------------
-     Un CECO puede tener gente de varias secciones (un practicante o un
-     alumno SENATI comparte el centro con la gente del área). Si se guarda
-     la última fila del Excel, el CECO entero se queda con la sección del
-     último que pasó.
+  // --- NUEVO: Forzar la gerencia correcta para las secciones que estaban en SERVICIOS ---
+  const SECCIONES_CORREGIDAS = {
+    'LIMPIEZA DE PATIO': 'GERENCIA DE FABRICA',
+    'PANELA': 'GERENCIA DE FABRICA',
+    'DPTO DE PRODUCTOS TERMINADOS': 'GERENCIA DE FABRICA',
+    'DPTO DE PLANTA DE FUERZA': 'GERENCIA DE FABRICA',
+    'BIOTECNOLOGIA': 'GERENCIA DE FABRICA',
+    'UNIDAD DE LIMPIEZA INDUSTRIAL': 'GERENCIA DE FABRICA',
+    'DPTO ELABORACION': 'GERENCIA DE FABRICA',
+    'FITOSANIDAD': 'GERENCIA DE CAMPO',
+    'DPTO MECANIZACION AGRICOLA Y SERVICIOS': 'GERENCIA DE CAMPO'
+  };
 
-     1. Si el nombre del centro nombra a UNA sola de sus secciones, manda
-        esa ("GERENCIA GENERAL" -> GERENCIA GENERAL; ADMINISTRACION
-        FITOSANIDAD -> DPTO. DE FITOSANIDAD). Así el gerente general no
-        termina bajo administración porque comparta el centro con dos
-        personas de oficina.
-     2. Si el nombre no dice nada, manda la mayoría de personas.
-     3. Empate: la sección que más palabras comparta con el nombre del
-        centro; si sigue empatado, la primera por orden alfabético.       */
   function seccionMayoritaria(cuenta, descripcion) {
     const d = norm(descripcion);
     const puntaje = s => norm(s).split(' ')
@@ -156,7 +150,7 @@ window.ETL = (function () {
     const gerencias = new Set();
     const secciones = new Map();
     const centros = new Map();
-    const votosCeco = new Map();   // codigo -> { descripcion, cuenta: Map(seccion -> n) }
+    const votosCeco = new Map();
 
     function votarCeco(cod, desc, sec) {
       if (!cod) return;
@@ -180,7 +174,6 @@ window.ETL = (function () {
 
     let ok = 0, sinDni = 0, huerfano = 0;
 
-    // --- MAGIA: Si no suben MAE, traer las personas existentes de Supabase ---
     if (!archivos.mae) {
       try {
         let offset = 0;
@@ -237,8 +230,16 @@ window.ETL = (function () {
         const cod = texto(r[iCen]);
         if (cod && !/^\d+$/.test(cod)) return;
         const desc = texto(r[iCenDesc]) || '(sin centro de costo)';
-        gerencias.add(gerenciaCanonica(g));
-        if (!secciones.has(s)) secciones.set(s, gerenciaCanonica(g));
+        
+        let gCanonica = gerenciaCanonica(g);
+        const secNorm = norm(s);
+        if (SECCIONES_CORREGIDAS[secNorm]) {
+          gCanonica = SECCIONES_CORREGIDAS[secNorm];
+        }
+        
+        gerencias.add(gCanonica);
+        secciones.set(s, gCanonica); 
+        
         votarCeco(cod, desc, s);
         if (!descACodigo.has(desc)) descACodigo.set(desc, cod);
         puestos.add(texto(r[iPue]));
@@ -252,25 +253,47 @@ window.ETL = (function () {
 
     /* ---- SERVICIOS ---- */
     if (archivos.servicios) {
-      const srv = await leer(archivos.servicios);
-      const iDoc = col(srv.headers, [h => h === 'NRO DOC IDE', h => h.startsWith('NRO DOC')], 0);
-      const iTra = col(srv.headers, [h => h === 'TRABAJADOR'], 2);
-      const iCar = col(srv.headers, [h => h === 'CARGO'], 5);
-      const iLug = col(srv.headers, [h => h === 'NUM LUG TRABAJO', h => h.startsWith('NUM LUG')], 6);
-      srv.rows.forEach(r => {
-        const dni = (texto(r[iDoc]).match(/\d{8}/) || [''])[0];
-        if (!dni) return;
-        const lugar = texto(r[iLug]) || '(sin lugar de trabajo)';
-        const ceco = descACodigo.get(lugar) || ''; 
-        gerencias.add('SERVICIOS');
-        if (!secciones.has(lugar)) secciones.set(lugar, 'SERVICIOS');
-        if (!centros.has(ceco)) centros.set(ceco, { descripcion: lugar, seccion: lugar });
-        puestos.add(texto(r[iCar]));
-        if (!personas.has(dni.replace(/^0+/, ''))) {
-          personas.set(dni.replace(/^0+/, ''), {
-            dni: dni, nombre: texto(r[iTra]), puesto: texto(r[iCar]), ceco: ceco, fuente: 'SERVICIOS'
-          });
-        }
+      const buf = await archivos.servicios.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      
+      wb.SheetNames.forEach(sheetName => {
+        const ws = wb.Sheets[sheetName];
+        const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+        if (!aoa.length) return;
+        
+        const headers = aoa[0].map(norm);
+        const rows = aoa.slice(1).filter(r => r && r.some(c => c !== null && c !== ''));
+
+        const iDoc = col(headers, [h => h === 'DNI', h => h.includes('NRO DOC')], 0);
+        const iNom = col(headers, [h => h.includes('APELLIDOS Y NOMBRES'), h => h === 'TRABAJADOR'], 1);
+        const iCar = col(headers, [h => h === 'PUESTO', h => h === 'CARGO'], 4);
+        const iLug = col(headers, [h => h === 'AREA', h => h === 'NUM LUG TRABAJO'], 5);
+
+        rows.forEach(r => {
+          const dni = (texto(r[iDoc]).match(/\d{8}/) || [''])[0];
+          if (!dni) return;
+          
+          const lugar = texto(r[iLug]) || '(sin lugar de trabajo)';
+          const ceco = descACodigo.get(lugar) || ''; 
+          
+          let gCanonica = 'SERVICIOS';
+          const lugarNorm = norm(lugar);
+          if (SECCIONES_CORREGIDAS[lugarNorm]) {
+            gCanonica = SECCIONES_CORREGIDAS[lugarNorm];
+          }
+          
+          gerencias.add(gCanonica);
+          secciones.set(lugar, gCanonica); 
+          
+          if (!centros.has(ceco)) centros.set(ceco, { descripcion: lugar, seccion: lugar });
+          puestos.add(texto(r[iCar]));
+          
+          if (!personas.has(dni.replace(/^0+/, ''))) {
+            personas.set(dni.replace(/^0+/, ''), {
+              dni: dni, nombre: texto(r[iNom]), puesto: texto(r[iCar]), ceco: ceco, fuente: 'SERVICIOS'
+            });
+          }
+        });
       });
     }
 
@@ -319,7 +342,6 @@ window.ETL = (function () {
       const iCDesc = col(con.headers, [h => h.includes('DESCRIPCION')], 2);
       const iCan = requerida('Cantid.reducidas (Consumo)', col(con.headers, [h => h.startsWith('CANTID')], 3), errores);
       const iCUni = col(con.headers, [h => h.startsWith('UNIDAD')], 4);
-      // NUEVO: Leer las columnas de control
       const iPosBorrada = col(con.headers, [h => h.includes('POSICION BORRADA')], -1);
       const iSalFinal = col(con.headers, [h => h.includes('SALIDA FINAL')], -1);
       
@@ -346,23 +368,18 @@ window.ETL = (function () {
         out.precios = out.precios || [];
       }
 
-            con.rows.forEach(r => {
+      con.rows.forEach(r => {
         const mat = texto(r[iCMat]);
         if (!mat) return;
         
         const fecha = fechaISO(r[iFec]);
         if (!fecha) return;
 
-        // --- FILTRO DE SEGURIDAD ---
         const posBorrada = iPosBorrada >= 0 ? texto(r[iPosBorrada]).toUpperCase() : '';
         const salidaFinal = iSalFinal >= 0 ? texto(r[iSalFinal]).toUpperCase() : '';
 
-        // Si tiene una X en "Posición borrada", se ignora por completo.
         if (posBorrada === 'X') return; 
-        
-        // Si no tiene una X en "Salida final", significa que no salió del almacén. Se ignora.
         if (salidaFinal !== 'X') return;
-        // ---------------------------
         
         usados.add(mat);
 
@@ -412,25 +429,18 @@ window.ETL = (function () {
         });
       });
 
-      // --- NUEVO: AGRUPACIÓN DE CONSUMOS DUPLICADOS ---
-      // Esto evita el error de "violación de restricción única" en Supabase
       const consumoAgrupado = new Map();
       out.consumo.forEach(function(c) {
-        // Si hay DNI, usamos esa llave. Si no, le ponemos un random para que no se junten los "sin_dni"
         const llave = c.dni ? (c.fecha + '|' + c.material + '|' + c.dni) : ('SIN_DNI_' + Math.random());
-        
         if (consumoAgrupado.has(llave)) {
           const existente = consumoAgrupado.get(llave);
-          // Sumamos las cantidades y redondeamos a 2 decimales
           existente.cantidad = Math.round((existente.cantidad + c.cantidad) * 100) / 100;
         } else {
           consumoAgrupado.set(llave, { ...c }); 
         }
       });
       out.consumo = Array.from(consumoAgrupado.values());
-      // ------------------------------------------------
 
-      // Solo inyectamos materiales nuevos si subieron costos
       if (archivos.costos && materialesNuevos.size > 0) {
         materialesNuevos.forEach(epp => {
           out.epp.push(epp);
@@ -445,11 +455,7 @@ window.ETL = (function () {
       out.secciones = [];
       out.cecos = [];
       out.puestos = [];
-      out.plazas = [];
       out.personas = [];
-
-      const plazas = new Set();
-      personas.forEach(p => plazas.add(p.puesto + '||' + p.ceco));
 
       gerencias.forEach(g => out.gerencias.push({ nombre: g }));
       secciones.forEach((g, s) => out.secciones.push({ nombre: s, gerencia: g }));
