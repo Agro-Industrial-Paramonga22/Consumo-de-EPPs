@@ -1,7 +1,7 @@
 /* ============================================================
-   Módulo Stock — apartado independiente
-   - Lee la vista vw_stock_control (solo lectura con clave pública)
-   - Escribe por RPC (clave de carga), nunca directo a las tablas
+   Módulo Stock v3 — apartado independiente
+   Flujo: Excel de SAP -> tabla -> carrito -> copiar a SAP ->
+          marcar solped creada -> recepción -> anular
    ============================================================ */
 (function () {
   const CFG = window.EPP_CONFIG;
@@ -17,14 +17,33 @@
     rojo: 'p-rojo', transito: 'p-transito', ambar: 'p-ambar',
     verde: 'p-verde', sin_consumo: 'p-gris', sin_corte: 'p-gris'
   };
+  const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+                 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const MES3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'];
 
+  const nf = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 2 });
   const soles = new Intl.NumberFormat('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const num = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 2 });
 
   let FILAS = [];
-  let TRANSITO = [];
+  let SOLICITUDES = [];
+  let CFG_STOCK = { solicitante: 'cchunga', centro: '8412', almacen: '1010', dias: 8, numNec: 'DSST' };
+  let MESES_MAP = new Map();             // material -> { 2025: {1: x}, 2026: {...} }
+  let SEL = { 2025: 0, 2026: 0 };        // 0 = todo el año
+  let MESES_DISPONIBLES = { 2025: 12, 2026: 12 };
+  let ACCION_MODAL = null;
   let filtro = 'todos';
   let texto = '';
+
+  const LS_CART = 'epp_stock_cart';
+  const LS_EDIT = 'epp_stock_edit';
+
+  let CARRITO = leerLS(LS_CART, []);
+  let EDIT = leerLS(LS_EDIT, {});
+
+  function leerLS(k, def) {
+    try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; }
+  }
+  function guardarLS(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -32,6 +51,15 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 2600);
+  }
+
+  /* ---------------- red ---------------- */
   async function rest(path, opciones) {
     const r = await fetch(CFG.SUPABASE_URL + '/rest/v1/' + path, Object.assign({
       cache: 'no-store',
@@ -52,30 +80,92 @@
     });
   }
 
-  /* ---------- carga ---------- */
+  /* ---------------- carga ---------------- */
   async function cargar() {
-    const filas = await rest('vw_stock_control?select=*&limit=2000');
-    FILAS = filas.map(function (x) {
+    const res = await Promise.all([
+      rest('vw_stock_control?select=*&limit=2000'),
+      rest('config?select=clave,valor'),
+      rest('solicitud?select=id,fecha_creacion,fecha_entrega,estado,solicitante&order=id.desc&limit=200'),
+      rest('vw_solicitud_estado?select=*&limit=2000'),
+      rest('vw_consumo_mensual?select=material,anio,mes,cantidad&anio=in.(2025,2026)&limit=20000')
+    ]);
+
+    FILAS = res[0].map(function (x) {
       return {
         m: x.material, d: x.descripcion, f: x.familia, u: x.unidad,
         cu: Number(x.costo_unitario || 0), stock: Number(x.stock_actual || 0),
+        c25: Number(x.consumo_2025 || 0), c26: Number(x.consumo_2026 || 0),
         prom: Number(x.consumo_prom || 0), min: Number(x.minimo || 0),
         minAuto: Number(x.minimo_auto || 0), manual: !!x.manual,
         transito: Number(x.en_transito || 0), pedir: Number(x.a_solicitar || 0),
-        monto: Number(x.monto_solicitar || 0),
-        cob: x.cobertura_meses == null ? null : Number(x.cobertura_meses),
-        estado: x.estado, corte: x.fecha_corte
+        monto: Number(x.monto_solicitar || 0), estado: x.estado, corte: x.fecha_corte
       };
-    });
-    FILAS.sort(function (a, b) {
+    }).sort(function (a, b) {
       return (ORDEN[a.estado] - ORDEN[b.estado]) || (b.monto - a.monto) || a.d.localeCompare(b.d);
     });
 
-    TRANSITO = await rest('solpe?select=id,material,cantidad,fecha&estado=eq.emitida&order=fecha.asc');
+    MESES_MAP = new Map();
+    let maxMes2026 = new Date().getMonth() + 1;
+    (res[4] || []).forEach(function (r) {
+      const a = Number(r.anio);
+      const m = Number(r.mes);
+      if (!MESES_MAP.has(r.material)) MESES_MAP.set(r.material, { 2025: {}, 2026: {} });
+      MESES_MAP.get(r.material)[a][m] = (MESES_MAP.get(r.material)[a][m] || 0) + Number(r.cantidad);
+      if (a === 2026) maxMes2026 = Math.max(maxMes2026, m);
+    });
+    MESES_DISPONIBLES = { 2025: 12, 2026: Math.min(12, maxMes2026) };
+
+    const c = {};
+    (res[1] || []).forEach(function (x) { if (String(x.clave).indexOf('stock_') === 0) c[x.clave] = x.valor; });
+    CFG_STOCK = {
+      solicitante: c.stock_solicitante || 'cchunga',
+      centro: c.stock_centro || '8412',
+      almacen: c.stock_almacen || '1010',
+      dias: Number(c.stock_dias_entrega || 8),
+      numNec: c.stock_num_nec || 'DSST'
+    };
+
+    const porSol = new Map();
+    (res[3] || []).forEach(function (e) {
+      if (!porSol.has(e.solicitud_id)) porSol.set(e.solicitud_id, []);
+      porSol.get(e.solicitud_id).push(e);
+    });
+    SOLICITUDES = (res[2] || []).map(function (s) {
+      const items = porSol.get(s.id) || [];
+      return {
+        id: s.id, fecha: s.fecha_creacion, entrega: s.fecha_entrega, estado: s.estado,
+        solicitante: s.solicitante, items: items,
+        total: items.reduce(function (t, i) { return t + Number(i.cantidad) * Number(i.precio); }, 0)
+      };
+    });
+
+    llenarSelects();
     pintar();
   }
 
-  /* ---------- pintado ---------- */
+  function llenarSelects() {
+    [2025, 2026].forEach(function (anio) {
+      const sel = $('sel-' + anio);
+      if (!sel) return;
+      const actual = String(SEL[anio] || 0);
+      let html = '<option value="0">' + anio + ' · todo</option>';
+      for (let m = 1; m <= MESES_DISPONIBLES[anio]; m++) {
+        html += '<option value="' + m + '">' + anio + ' · ' + MES3[m - 1] + '</option>';
+      }
+      sel.innerHTML = html;
+      sel.value = actual;
+      SEL[anio] = Number(sel.value) || 0;
+    });
+  }
+
+  function valorAnio(x, anio) {
+    if (!SEL[anio]) return anio === 2025 ? x.c25 : x.c26;
+    const m = MESES_MAP.get(x.m);
+    if (!m) return 0;
+    return Number(m[anio][SEL[anio]] || 0);
+  }
+
+  /* ---------------- tabla ---------------- */
   function visibles() {
     const q = texto.toLowerCase().trim();
     return FILAS.filter(function (x) {
@@ -85,144 +175,459 @@
     });
   }
 
-  function fechaCorte() {
-    const con = FILAS.filter(function (x) { return x.corte; });
-    return con.length ? con[0].corte : null;
+  function corte() {
+    const c = FILAS.find(function (x) { return x.corte; });
+    return c ? c.corte : null;
+  }
+
+  function pedirDe(x) {
+    if (Object.prototype.hasOwnProperty.call(EDIT, x.m)) return Math.max(0, Number(EDIT[x.m]));
+    return x.pedir;
+  }
+
+  function solicitudAbierta(material) {
+    return SOLICITUDES.find(function (s) {
+      return s.estado === 'creada' && s.items.some(function (i) { return i.material === material; });
+    });
   }
 
   function pintar() {
     const v = visibles();
+    const f = corte();
 
-    const rojos = FILAS.filter(function (x) { return x.estado === 'rojo'; });
-    const ambar = FILAS.filter(function (x) { return x.estado === 'ambar'; });
-    const monto = FILAS.reduce(function (s, x) { return s + x.monto; }, 0);
-
-    $('k-rojo').textContent = rojos.length;
-    $('k-rojo-sub').textContent = rojos.length
-      ? 'S/ ' + soles.format(rojos.reduce(function (s, x) { return s + x.monto; }, 0))
-      : 'nada urgente';
-    $('k-ambar').textContent = ambar.length;
-    $('k-monto').textContent = 'S/ ' + soles.format(monto);
-    $('k-monto-sub').textContent = FILAS.filter(function (x) { return x.pedir > 0; }).length + ' ítems por pedir';
-
-    const f = fechaCorte();
     if (f) {
       const p = f.split('-');
-      $('k-corte').textContent = p[2] + '/' + p[1] + '/' + p[0];
-      $('k-corte-sub').textContent = FILAS.filter(function (x) { return x.stock > 0; }).length + ' EPPs con existencia';
+      $('sub').textContent = 'Corte de stock: ' + p[2] + '/' + p[1] + '/' + p[0]
+        + ' · mínimo = consumo promedio 12 m × 1,5';
+      $('sin-corte').classList.add('oculto');
     } else {
-      $('k-corte').textContent = '—';
-      $('k-corte-sub').textContent = 'sin cargar';
+      $('sub').textContent = 'Sin corte cargado';
+      $('sin-corte').classList.remove('oculto');
     }
-    $('sin-corte').classList.toggle('oculto', !!f);
 
     const cuerpo = $('cuerpo');
     if (!v.length) {
-      cuerpo.innerHTML = '<tr><td colspan="13" style="text-align:center;padding:26px;color:#94a3b8">Sin resultados</td></tr>';
+      cuerpo.innerHTML = '<tr><td colspan="14" style="text-align:center;padding:26px;color:#94a3b8">Sin resultados</td></tr>';
     } else {
       cuerpo.innerHTML = v.map(function (x) {
+        const pedir = pedirDe(x);
+        const editado = Object.prototype.hasOwnProperty.call(EDIT, x.m);
+        const monto = pedir * x.cu;
         const cls = x.estado === 'rojo' ? 'fila-rojo' : (x.estado === 'ambar' ? 'fila-ambar' : '');
-        const cob = x.cob == null ? '—' : num.format(x.cob) + ' m';
+        const sol = solicitudAbierta(x.m);
+        const v25 = valorAnio(x, 2025);
+        const v26 = valorAnio(x, 2026);
+
         return '<tr class="' + cls + '" data-m="' + esc(x.m) + '">'
           + '<td><span class="pill ' + CLASE[x.estado] + '">' + ETIQUETA[x.estado] + '</span></td>'
           + '<td class="cod">' + esc(x.m) + '</td>'
-          + '<td class="nom">' + esc(x.d) + '<div class="cod">' + esc(x.f || '') + '</div></td>'
+          + '<td class="nom">' + esc(x.d) + '<div class="fam">' + esc(x.f || '') + '</div></td>'
           + '<td>' + esc(x.u || '') + '</td>'
           + '<td>' + soles.format(x.cu) + '</td>'
-          + '<td><b>' + num.format(x.stock) + '</b></td>'
-          + '<td>' + num.format(x.prom) + '</td>'
-          + '<td class="min-celda" data-min="' + x.min + '" data-auto="' + x.minAuto
-          + '" title="Automático: ' + num.format(x.minAuto) + ' — doble clic para editar">'
-          + num.format(x.min) + (x.manual ? '<span class="tag-manual">M</span>' : '') + '</td>'
-          + '<td>' + cob + '</td>'
-          + '<td>' + (x.transito ? num.format(x.transito) : '—') + '</td>'
-          + '<td style="font-weight:700;color:' + (x.pedir > 0 ? '#b91c1c' : '#94a3b8') + '">'
-          + (x.pedir > 0 ? num.format(x.pedir) : '—') + '</td>'
-          + '<td>S/ ' + soles.format(x.monto) + '</td>'
-          + '<td><button class="btn-primario btn-mini b-pedir" data-m="' + esc(x.m) + '"'
-          + (x.pedir > 0 ? '' : ' disabled style="opacity:.35;cursor:default"') + '>Solicitar</button></td>'
+          + '<td class="mes" data-mes="' + esc(x.m) + '" data-anio="2025" title="Ver mes a mes">'
+          + (v25 ? nf.format(v25) : '—') + '</td>'
+          + '<td class="mes" data-mes="' + esc(x.m) + '" data-anio="2026" title="Ver mes a mes">'
+          + (v26 ? nf.format(v26) : '—') + '</td>'
+          + '<td>' + nf.format(x.prom) + '</td>'
+          + '<td class="editable" data-edit="min" data-m="' + esc(x.m) + '" data-v="' + x.min
+          + '" title="Automático: ' + nf.format(x.minAuto) + ' — doble clic para editar">'
+          + nf.format(x.min) + (x.manual ? '<span class="tag-manual">M</span>' : '') + '</td>'
+          + '<td><b>' + nf.format(x.stock) + '</b></td>'
+          + '<td class="editable" data-edit="pedir" data-m="' + esc(x.m) + '" data-v="' + pedir
+          + '" title="Doble clic para editar la cantidad">'
+          + (pedir > 0 ? '<b>' + nf.format(pedir) + '</b>' : '—')
+          + (editado ? '<span class="tag-manual">E</span>' : '') + '</td>'
+          + '<td>' + (monto > 0 ? 'S/ ' + soles.format(monto) : '—') + '</td>'
+          + '<td>' + (sol ? '<span class="badge-sol" data-sol="' + sol.id + '">#' + sol.id + '</span>' : '') + '</td>'
+          + '<td><button class="btn-add" data-add="' + esc(x.m) + '" title="Agregar al carrito"'
+          + (pedir > 0 ? '' : ' disabled style="opacity:.3;cursor:default"') + '>+</button></td>'
           + '</tr>';
       }).join('');
     }
 
     $('contador').textContent = v.length + ' de ' + FILAS.length + ' EPPs';
+    pintarCarrito();
+    pintarSolicitudes();
+  }
 
-    const cont = $('transito-lista');
-    if (!TRANSITO.length) {
-      cont.innerHTML = 'Sin solpes abiertas.';
+  function pintarSolicitudes() {
+    const cont = $('solicitudes');
+    if (!SOLICITUDES.length) {
+      cont.innerHTML = '<div style="color:#94a3b8">Sin solicitudes. Armá el carrito y marcá "solped creada".</div>';
+      return;
+    }
+    const CL = { creada: 'p-transito', recepcionada: 'p-verde', anulada: 'p-gris' };
+    cont.innerHTML = '<table class="mini-tabla"><thead><tr>'
+      + '<th>Solicitud</th><th>Creada</th><th>Entrega</th><th>Ítems</th><th>Total</th><th>Estado</th><th></th>'
+      + '</tr></thead><tbody>'
+      + SOLICITUDES.slice(0, 40).map(function (s) {
+          return '<tr><td>#' + s.id + '</td><td>' + fechaCL(s.fecha) + '</td>'
+            + '<td>' + (s.entrega ? fechaCL(s.entrega) : '—') + '</td>'
+            + '<td>' + s.items.length + '</td><td>S/ ' + soles.format(s.total) + '</td>'
+            + '<td><span class="pill ' + (CL[s.estado] || 'p-gris') + '">' + s.estado + '</span></td>'
+            + '<td style="white-space:nowrap">'
+            + '<button class="btn-sec btn-mini" data-ver="' + s.id + '">Ver</button> '
+            + (s.estado === 'creada'
+                ? '<button class="btn-sec btn-mini" data-rec="' + s.id + '">Recepcionada</button> '
+                  + '<button class="btn-sec btn-mini" data-anu="' + s.id + '" style="color:#b91c1c">Anular</button>'
+                : '')
+            + '</td></tr>';
+        }).join('')
+      + '</tbody></table>';
+  }
+
+  function fechaCL(iso) {
+    if (!iso) return '—';
+    const p = String(iso).slice(0, 10).split('-');
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
+
+  /* ---------------- carrito ---------------- */
+  function pintarCarrito() {
+    $('cart-n').textContent = CARRITO.length;
+    const cont = $('cart-lista');
+    if (!CARRITO.length) {
+      cont.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:20px 6px">El carrito está vacío.'
+        + '<br><br>Filtrá por rojo, ajustá "A solicitar" y agregá con el <b>+</b>.</div>';
     } else {
-      const nombre = new Map(FILAS.map(function (x) { return [x.m, x.d]; }));
-      cont.innerHTML = '<table class="stock-tabla"><thead><tr><th>Fecha</th><th>Código</th>'
-        + '<th style="text-align:left">EPP</th><th>Cantidad</th><th></th><th></th></tr></thead><tbody>'
-        + TRANSITO.map(function (s) {
-            return '<tr data-id="' + s.id + '"><td>' + esc(s.fecha) + '</td><td class="cod">' + esc(s.material) + '</td>'
-              + '<td class="nom">' + esc(nombre.get(s.material) || s.material) + '</td>'
-              + '<td>' + num.format(s.cantidad) + '</td>'
-              + '<td><button class="btn-sec btn-mini b-recibir" data-id="' + s.id + '">Recibida</button></td>'
-              + '<td><button class="btn-sec btn-mini b-anular" data-id="' + s.id + '">Anular</button></td></tr>';
-          }).join('')
-        + '</tbody></table>';
+      cont.innerHTML = CARRITO.map(function (i) {
+        return '<div class="cart-item" data-m="' + esc(i.m) + '">'
+          + '<div><div class="d">' + esc(i.d) + '</div>'
+          + '<div class="c">' + esc(i.m) + ' · C/U ' + soles.format(i.cu) + '</div></div>'
+          + '<div style="display:flex;align-items:center;gap:6px">'
+          + '<input type="number" min="0" step="1" value="' + i.cantidad + '" data-q="' + esc(i.m) + '">'
+          + '<button class="x" data-del="' + esc(i.m) + '" title="Quitar">✕</button></div>'
+          + '</div>';
+      }).join('');
+    }
+    const total = CARRITO.reduce(function (t, i) { return t + i.cantidad * i.cu; }, 0);
+    $('cart-total').textContent = 'S/ ' + soles.format(total);
+  }
+
+  function agregar(material) {
+    const x = FILAS.find(function (f) { return f.m === material; });
+    if (!x) return;
+    const cant = pedirDe(x);
+    if (cant <= 0) return;
+    const existe = CARRITO.find(function (i) { return i.m === material; });
+    if (existe) existe.cantidad = Math.ceil(existe.cantidad + cant);
+    else CARRITO.push({ m: x.m, d: x.d, u: x.u, cu: x.cu, cantidad: Math.ceil(cant), stock: x.stock });
+    guardarLS(LS_CART, CARRITO);
+    pintarCarrito();
+    abrirCarrito(true);
+  }
+
+  function abrirCarrito(abrir) {
+    $('carrito').classList.toggle('abierto', abrir !== false);
+  }
+
+  /* ---------------- copiar para SAP ---------------- */
+  function fechaSAP() {
+    const d = new Date();
+    d.setDate(d.getDate() + (CFG_STOCK.dias || 8));
+    // SAP pide DD.MM.YYYY con PUNTOS; con barras tira "formato de fecha no válido"
+    return String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0')
+      + '.' + d.getFullYear();
+  }
+
+  /* Plantilla de columnas de la ME51N, tal como aparecen en pantalla.
+     El orden se puede editar desde el carrito ("Columnas") y queda guardado. */
+  const SAP_LAYOUT_DEF = [
+    ['I', ''],
+    ['P', ''],
+    ['Solicitante', 'sol'],
+    ['Material', 'mat'],
+    ['Texto breve', ''],
+    ['Cantidad', 'cant'],
+    ['UM', ''],
+    ['PrecioVal.', ''],
+    ['Valor', ''],
+    ['Mon.', ''],
+    ['Fe.entrega', 'fecha'],
+    ['Registro info', ''],
+    ['Pedido', ''],
+    ['Pos.', ''],
+    ['GCp', ''],
+    ['Gpo.artíc.', ''],
+    ['ProvDesead', ''],
+    ['Proveedor fijo', ''],
+    ['Centro', 'centro'],
+    ['Almacén', 'almacen'],
+    ['Nº nec.', 'nec']
+  ];
+
+  let SAP_LAYOUT = leerLS('epp_stock_sapmap', null) || SAP_LAYOUT_DEF.map(function (c) { return c[1]; });
+  if (!Array.isArray(SAP_LAYOUT) || SAP_LAYOUT.length !== SAP_LAYOUT_DEF.length) {
+    SAP_LAYOUT = SAP_LAYOUT_DEF.map(function (c) { return c[1]; });
+  }
+
+  const SAP_VAL = {
+    '': function () { return ''; },
+    sol: function () { return CFG_STOCK.solicitante; },
+    mat: function (it) { return it.m; },
+    cant: function (it) { return it.cantidad; },
+    fecha: function () { return fechaSAP(); },
+    centro: function () { return CFG_STOCK.centro; },
+    almacen: function () { return CFG_STOCK.almacen; },
+    nec: function () { return CFG_STOCK.numNec; }
+  };
+
+  function celdasSAP(it) {
+    return SAP_LAYOUT.map(function (k) {
+      const f = SAP_VAL[k] || SAP_VAL[''];
+      return f(it);
+    });
+  }
+
+  function filaSAP(it) {
+    const celdas = celdasSAP(it);
+    // Recortar celdas vacías del final: si no, se derraman en Fe.solic. y rompen la fecha
+    while (celdas.length && String(celdas[celdas.length - 1]).trim() === '') celdas.pop();
+    return celdas.join('\t');
+  }
+
+  function mapaSAP() {
+    return SAP_LAYOUT.map(function (k, i) {
+      const lbl = SAP_LAYOUT_DEF[i][0] || '(vacío)';
+      const val = { '': '', sol: 'cchunga', mat: 'material', cant: 'cantidad', fecha: 'fecha+8',
+                    centro: 'centro', almacen: 'almacen', nec: 'nº nec' }[k];
+      return (i + 1) + '.' + lbl + (val ? '=' + val : '');
+    }).join(' · ');
+  }
+
+  function configurarColumnas() {
+    const opciones = [['', 'Vacío'], ['sol', 'Solicitante'], ['mat', 'Material'], ['cant', 'Cantidad'],
+                      ['fecha', 'Fecha +8'], ['centro', 'Centro'], ['almacen', 'Almacén'], ['nec', 'Nº nec.']];
+    const html = '<p style="font-size:12px;color:#64748b;margin:0 0 10px">'
+      + 'Cada fila es una celda del pegado, en el orden de tu pantalla. Si un valor cae corrido, '
+      + 'cambiá qué manda esa celda. Se guarda en este navegador.</p>'
+      + '<table class="mini-tabla"><thead><tr><th>#</th><th style="text-align:left">Columna SAP</th>'
+      + '<th style="text-align:left">Qué se envía</th></tr></thead><tbody>'
+      + SAP_LAYOUT.map(function (k, i) {
+          return '<tr><td>' + (i + 1) + '</td><td style="text-align:left">'
+            + (SAP_LAYOUT_DEF[i][0] || '(vacío)') + '</td><td style="text-align:left">'
+            + '<select class="mapa-sel" data-i="' + i + '">'
+            + opciones.map(function (o) {
+                return '<option value="' + o[0] + '"' + (k === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+              }).join('')
+            + '</select></td></tr>';
+        }).join('')
+      + '</tbody></table>';
+
+    abrirModal('Columnas para SAP', 'Ajustá el orden hasta que cada valor caiga en su columna.', html);
+    $('b-accion-modal').textContent = 'Guardar orden';
+    $('b-accion-modal').classList.remove('oculto');
+    ACCION_MODAL = function () {
+      const nuevo = SAP_LAYOUT.slice();
+      document.querySelectorAll('.mapa-sel').forEach(function (s) { nuevo[Number(s.dataset.i)] = s.value; });
+      SAP_LAYOUT = nuevo;
+      guardarLS('epp_stock_sapmap', SAP_LAYOUT);
+      cerrarModal();
+      toast('Orden de columnas guardado');
+    };
+  }
+
+  function textoParaSAP() {
+    return CARRITO.map(filaSAP).join('\r\n');
+  }
+
+  async function copiar() {
+    if (!CARRITO.length) { toast('El carrito está vacío'); return; }
+    const txt = textoParaSAP();
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast('Copiado. Pegalo en SAP desde la columna I');
+      abrirModal('Copiado al portapapeles',
+        CARRITO.length + ' líneas · pegá con Ctrl+V en la primera celda de la columna I',
+        '<div class="pre">' + esc(txt.replace(/\t/g, ' ⇥ ')) + '</div>'
+        + '<p style="font-size:12px;color:#64748b;margin-top:10px">Los tabuladores se muestran como ⇥ para que veas dónde cae cada columna.</p>'
+        + '<p style="font-size:11px;color:#94a3b8;margin-top:6px"><b>Orden enviado:</b> ' + mapaSAP() + '</p>');
+    } catch (e) {
+      abrirModal('Copiá manualmente',
+        'El navegador bloqueó el portapapeles (pasa al abrir el archivo con file://). Seleccioná todo y Ctrl+C.',
+        '<div class="pre" id="pre-copiar">' + esc(txt) + '</div>');
+      setTimeout(function () {
+        const pre = $('pre-copiar');
+        if (!pre) return;
+        const r = document.createRange();
+        r.selectNodeContents(pre);
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      }, 60);
     }
   }
 
-  /* ---------- interacción ---------- */
-  document.addEventListener('click', async function (ev) {
-    const t = ev.target;
+  /* ---------------- solicitudes ---------------- */
+  async function marcarCreada() {
+    if (!CARRITO.length) { toast('El carrito está vacío'); return; }
+    if (!confirm('¿Marcar como solped creada en SAP?\n\nSe registra la solicitud con '
+      + CARRITO.length + ' ítems y se vacía el carrito.')) return;
 
-    if (t.classList && t.classList.contains('chip')) {
-      document.querySelectorAll('#chips .chip').forEach(function (c) { c.classList.remove('act'); });
-      t.classList.add('act');
-      filtro = t.dataset.f;
-      pintar();
+    const items = CARRITO.map(function (i) {
+      return { material: i.m, cantidad: i.cantidad, stock_al_pedir: i.stock, precio: i.cu };
+    });
+    try {
+      const r = await rpc('crear_solicitud', { p: { items: items }, p_clave: CLAVE });
+      CARRITO = [];
+      guardarLS(LS_CART, CARRITO);
+      abrirCarrito(false);
+      await cargar();
+      toast('Solicitud #' + r.id + ' registrada con ' + r.items + ' ítems');
+    } catch (e) {
+      alert('No se pudo registrar: ' + e.message);
+    }
+  }
+
+  async function cambiarEstado(id, estado) {
+    try {
+      await rpc('estado_solicitud', { p_id: id, p_estado: estado, p_clave: CLAVE });
+      await cargar();
+      toast('Solicitud #' + id + ' → ' + estado);
+    } catch (e) {
+      alert('Error: ' + e.message);
+    }
+  }
+
+  function verSolicitud(id) {
+    const s = SOLICITUDES.find(function (x) { return x.id === id; });
+    if (!s) return;
+    const filas = s.items.map(function (i) {
+      const f = FILAS.find(function (x) { return x.m === i.material; });
+      const dif = Number(i.diferencia);
+      const sug = Math.abs(dif) <= 0.01 ? '<span style="color:#15803d">llegó completo</span>'
+        : (dif < 0 ? '<span style="color:#b91c1c">faltan ' + nf.format(Math.abs(dif)) + '</span>'
+                   : '<span style="color:#b45309">+' + nf.format(dif) + ' de más</span>');
+      return '<tr><td>' + esc(f ? f.d : i.material) + '</td>'
+        + '<td>' + nf.format(i.cantidad) + '</td>'
+        + '<td>' + nf.format(i.stock_al_pedir) + '</td>'
+        + '<td>' + nf.format(i.stock_actual) + '</td>'
+        + '<td>' + nf.format(i.consumo_periodo) + '</td>'
+        + '<td>' + nf.format(i.stock_esperado) + '</td>'
+        + '<td>' + sug + '</td></tr>';
+    }).join('');
+
+    abrirModal('Solicitud #' + s.id,
+      'Creada ' + fechaCL(s.fecha) + ' · entrega ' + (s.entrega ? fechaCL(s.entrega) : '—')
+      + ' · ' + s.estado + ' · total S/ ' + soles.format(s.total),
+      '<table class="mini-tabla"><thead><tr><th>EPP</th><th>Solicitado</th><th>Stock al pedir</th>'
+      + '<th>Stock hoy</th><th>Consumo desde</th><th>Esperado</th><th>Diferencia</th></tr></thead><tbody>'
+      + filas + '</tbody></table>'
+      + '<p style="font-size:11.5px;color:#64748b;margin-top:10px">Esperado = stock al pedir − consumo del período + solicitado. '
+      + 'Si el consumo no está cargado hasta la fecha, el cálculo va a decir que llegó de más.</p>');
+  }
+
+  /* ---------------- modal ---------------- */
+  function abrirModal(titulo, sub, html) {
+    $('m-titulo').textContent = titulo;
+    $('m-sub').innerHTML = sub || '';
+    $('m-cuerpo').innerHTML = html;
+    $('modal').classList.remove('oculto');
+    $('b-accion-modal').classList.add('oculto');
+    ACCION_MODAL = null;
+  }
+  function cerrarModal() {
+    $('modal').classList.add('oculto');
+    ACCION_MODAL = null;
+  }
+
+  async function verMeses(material, anio) {
+    const f = FILAS.find(function (x) { return x.m === material; });
+    try {
+      const datos = await rest('vw_consumo_mensual?select=mes,cantidad&material=eq.'
+        + encodeURIComponent(material) + '&anio=eq.' + anio);
+      const porMes = {};
+      datos.forEach(function (d) { porMes[d.mes] = Number(d.cantidad); });
+      const vals = [];
+      for (let m = 1; m <= 12; m++) vals.push(porMes[m] || 0);
+      const max = Math.max.apply(null, vals.concat([1]));
+
+      const barras = vals.map(function (v) {
+        return '<div class="b" style="height:' + Math.max(2, Math.round(v / max * 100)) + '%">'
+          + '<span>' + (v ? nf.format(v) : '') + '</span></div>';
+      }).join('');
+      const lbl = MESES.map(function (m) { return '<div class="m">' + m.slice(0, 3) + '</div>'; }).join('');
+      const total = vals.reduce(function (a, b) { return a + b; }, 0);
+
+      abrirModal('Consumo ' + anio + ' · ' + (f ? f.d : material),
+        'Código ' + material + ' · total del año ' + nf.format(total) + ' ' + (f ? f.u : ''),
+        '<div class="barras">' + barras + '</div><div class="meses-lbl">' + lbl + '</div>'
+        + '<table class="mini-tabla" style="margin-top:14px"><thead><tr><th>Mes</th><th>Cantidad</th></tr></thead><tbody>'
+        + vals.map(function (v, i) {
+            return '<tr><td>' + MESES[i] + '</td><td>' + (v ? nf.format(v) : '—') + '</td></tr>';
+          }).join('')
+        + '</tbody></table>');
+    } catch (e) {
+      alert('No se pudo cargar el detalle: ' + e.message);
+    }
+  }
+
+  /* ---------------- EPPs nuevos ---------------- */
+  async function revisarNuevos() {
+    let rows;
+    try {
+      rows = await rest('vw_epp_sin_catalogo?select=*');
+    } catch (e) {
       return;
     }
+    if (!rows || !rows.length) return;
 
-    if (t.classList && t.classList.contains('b-pedir')) {
-      const f = FILAS.find(function (x) { return x.m === t.dataset.m; });
-      if (!f) return;
-      const cant = Math.max(0, Math.round(f.pedir * 100) / 100);
-      if (!confirm('¿Registrar solpe de ' + num.format(cant) + ' ' + (f.u || '') + ' de:\n\n' + f.d + '?')) return;
-      t.disabled = true;
-      t.textContent = '…';
-      try {
-        await rpc('registrar_solpe', { p_material: f.m, p_cantidad: cant, p_nota: 'Desde control de stock', p_clave: CLAVE });
-        await cargar();
-      } catch (e) {
-        alert('No se pudo registrar: ' + e.message);
-        t.disabled = false;
-        t.textContent = 'Solicitar';
-      }
-      return;
-    }
+    const html = '<table class="mini-tabla"><thead><tr>'
+      + '<th style="width:56px">Usar</th><th style="text-align:left">Material</th><th>Stock</th>'
+      + '<th style="text-align:left">Descripción</th></tr></thead><tbody>'
+      + rows.map(function (r) {
+          return '<tr><td><input type="checkbox" class="chk-nuevo" data-m="' + esc(r.material) + '"'
+            + (r.estaba_descartado ? '' : ' checked') + '></td>'
+            + '<td style="text-align:left">' + esc(r.material)
+            + (r.estaba_descartado ? ' <span style="color:#b45309;font-size:10px">(descartado antes)</span>' : '')
+            + '</td><td>' + nf.format(r.libre) + '</td>'
+            + '<td style="text-align:left"><input class="desc-input" data-d="' + esc(r.material)
+            + '" data-u="' + esc(r.unidad || 'UN') + '" value="' + esc(r.descripcion_previa || '')
+            + '" placeholder="Descripción del EPP"></td></tr>';
+        }).join('')
+      + '</tbody></table>'
+      + '<p style="font-size:12px;color:#64748b;margin-top:10px">Los que dejes sin marcar quedan como descartados y no se vuelven a proponer.</p>';
 
-    if (t.classList && (t.classList.contains('b-recibir') || t.classList.contains('b-anular'))) {
-      const id = Number(t.dataset.id);
-      const estado = t.classList.contains('b-recibir') ? 'recibida' : 'anulada';
-      t.disabled = true;
+    abrirModal('EPPs nuevos en el stock',
+      rows.length + ' materiales del último corte no están en el catálogo.', html);
+
+    $('b-accion-modal').textContent = 'Guardar selección';
+    $('b-accion-modal').classList.remove('oculto');
+    ACCION_MODAL = async function () {
+      const agregar = [];
+      const descartar = [];
+      document.querySelectorAll('.chk-nuevo').forEach(function (chk) {
+        const m = chk.dataset.m;
+        if (chk.checked) {
+          const inp = document.querySelector('.desc-input[data-d="' + m + '"]');
+          agregar.push({ material: m, descripcion: inp ? inp.value.trim() : '', unidad: inp ? inp.dataset.u : 'UN' });
+        } else {
+          descartar.push(m);
+        }
+      });
       try {
-        await rpc('estado_solpe', { p_id: id, p_estado: estado, p_clave: CLAVE });
+        const r = await rpc('registrar_epps_nuevos', { p: { agregar: agregar, descartar: descartar }, p_clave: CLAVE });
+        cerrarModal();
         await cargar();
+        toast(r.agregados + ' EPPs agregados · ' + r.descartados + ' descartados');
       } catch (e) {
         alert('Error: ' + e.message);
-        t.disabled = false;
       }
-    }
-  });
+    };
+  }
 
-  /* mínimo editable: doble clic */
-  document.addEventListener('dblclick', function (ev) {
-    const celda = ev.target.closest ? ev.target.closest('.min-celda') : null;
-    if (!celda || celda.querySelector('input')) return;
-
-    const fila = celda.closest('tr');
-    const material = fila.dataset.m;
-    const actual = celda.dataset.min;
+  /* ---------------- edición en la tabla ---------------- */
+  function editar(celda) {
+    if (celda.querySelector('input')) return;
+    const material = celda.dataset.m;
+    const tipo = celda.dataset.edit;
+    const actual = celda.dataset.v;
 
     const input = document.createElement('input');
     input.type = 'number';
-    input.step = '0.01';
+    input.step = '1';
     input.min = '0';
-    input.className = 'min-input';
+    input.className = 'edit-input';
     input.value = actual;
     celda.innerHTML = '';
     celda.appendChild(input);
@@ -234,13 +639,21 @@
       if (cerrado) return;
       cerrado = true;
       if (!guardar) { pintar(); return; }
-      const v = input.value === '' ? null : Number(input.value);
+      const raw = input.value.trim();
+      const v = raw === '' ? null : Number(raw);
       if (v !== null && (isNaN(v) || v < 0)) { alert('Número inválido'); pintar(); return; }
+
       try {
-        await rpc('guardar_stock_minimo', { p_material: material, p_minimo: v, p_clave: CLAVE });
+        if (tipo === 'min') {
+          await rpc('guardar_stock_minimo', { p_material: material, p_minimo: v, p_clave: CLAVE });
+        } else {
+          if (v === null || v === 0) delete EDIT[material];
+          else EDIT[material] = Math.ceil(v);
+          guardarLS(LS_EDIT, EDIT);
+        }
         await cargar();
       } catch (e) {
-        alert('No se pudo guardar el mínimo: ' + e.message);
+        alert('No se pudo guardar: ' + e.message);
         pintar();
       }
     }
@@ -248,29 +661,19 @@
     input.addEventListener('blur', function () { cerrar(true); });
     input.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-      if (e.key === 'Escape') { e.preventDefault(); cerrar(false); }
+      if (e.key === 'Escape') { e.preventDefault(); window.CANCELAR_EDICION = true; cerrar(false); }
     });
-  });
+  }
 
-  $('f-buscar').addEventListener('input', function () { texto = this.value; pintar(); });
-
-  /* ---------- subir el Excel del día ---------- */
+  /* ---------------- subir Excel ---------------- */
   function normaliza(s) {
     return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .toUpperCase().replace(/\s+/g, ' ').trim();
   }
 
-  $('b-subir').addEventListener('click', async function () {
-    const btn = this;
-    const archivo = $('f-archivo').files[0];
-    const fecha = $('f-fecha').value;
+  async function subirArchivo(archivo) {
     const msg = $('estado-carga');
-
-    if (!archivo) { msg.textContent = 'Elegí el archivo Excel de stock.'; return; }
-
-    btn.disabled = true;
     msg.textContent = 'Leyendo el Excel…';
-
     try {
       const buf = await archivo.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
@@ -280,12 +683,12 @@
 
       const headers = matriz[0].map(normaliza);
       const buscar = function (candidatos) {
-        for (const c of candidatos) {
-          const i = headers.findIndex(function (h) { return h === c; });
+        for (let k = 0; k < candidatos.length; k++) {
+          const i = headers.findIndex(function (h) { return h === candidatos[k]; });
           if (i >= 0) return i;
         }
-        for (const c of candidatos) {
-          const i = headers.findIndex(function (h) { return h.includes(c); });
+        for (let k = 0; k < candidatos.length; k++) {
+          const i = headers.findIndex(function (h) { return h.includes(candidatos[k]); });
           if (i >= 0) return i;
         }
         return -1;
@@ -298,15 +701,14 @@
       const iCen = buscar(['CENTRO']);
       const iAlm = buscar(['ALMACEN']);
       const iLot = buscar(['LOTE']);
-
-      if (iMat < 0 || iLib < 0) throw new Error('No encuentro las columnas "Material" y "Libre utilización".');
+      if (iMat < 0 || iLib < 0) throw new Error('No encuentro "Material" y "Libre utilización".');
 
       const filas = [];
-      let descartadas = 0;
+      let vacias = 0;
       for (let i = 1; i < matriz.length; i++) {
         const r = matriz[i];
         const mat = String(r[iMat] == null ? '' : r[iMat]).trim();
-        if (!mat) { descartadas++; continue; }
+        if (!mat) { vacias++; continue; }
         const n = function (x) { const v = Number(x); return isNaN(v) ? 0 : v; };
         filas.push({
           material: mat,
@@ -318,45 +720,130 @@
           valor: iVal >= 0 ? n(r[iVal]) : 0
         });
       }
-
       if (!filas.length) throw new Error('El archivo no tiene filas con material.');
 
-      msg.textContent = 'Subiendo ' + filas.length + ' filas (corte ' + fecha + ')…';
-      const res = await rpc('cargar_stock', { p: { fecha_corte: fecha, stock: filas }, p_clave: CLAVE });
+      msg.textContent = 'Subiendo ' + filas.length + ' filas…';
+      const hoy = new Date();
+      const iso = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-'
+        + String(hoy.getDate()).padStart(2, '0');
+      const res = await rpc('cargar_stock', { p: { fecha_corte: iso, stock: filas }, p_clave: CLAVE });
 
-      msg.textContent = 'Listo: ' + res.filas + ' filas del ' + res.fecha_corte
-        + (descartadas ? ' · ' + descartadas + ' filas vacías ignoradas' : '');
-      $('f-archivo').value = '';
+      msg.textContent = 'Corte ' + fechaCL(res.fecha_corte) + ' cargado: ' + res.filas + ' filas'
+        + (vacias ? ' · ' + vacias + ' vacías ignoradas' : '');
+      toast('Corte cargado');
       await cargar();
+      await revisarNuevos();
     } catch (e) {
       msg.textContent = 'Error: ' + e.message;
-    } finally {
-      btn.disabled = false;
+    }
+  }
+
+  /* ---------------- eventos ---------------- */
+  document.addEventListener('click', function (ev) {
+    const t = ev.target;
+    const cl = t.classList || { contains: function () { return false; } };
+
+    if (cl.contains('chip')) {
+      document.querySelectorAll('#chips .chip').forEach(function (c) { c.classList.remove('act'); });
+      t.classList.add('act');
+      filtro = t.dataset.f;
+      pintar();
+      return;
+    }
+    if (cl.contains('btn-add')) { agregar(t.dataset.add); return; }
+    if (cl.contains('mes')) { verMeses(t.dataset.mes, t.dataset.anio); return; }
+    if (cl.contains('badge-sol')) { verSolicitud(Number(t.dataset.sol)); return; }
+    if (cl.contains('x')) {
+      CARRITO = CARRITO.filter(function (i) { return i.m !== t.dataset.del; });
+      guardarLS(LS_CART, CARRITO);
+      pintarCarrito();
+      return;
+    }
+    if (t.dataset && t.dataset.ver) { verSolicitud(Number(t.dataset.ver)); return; }
+    if (t.dataset && t.dataset.rec) { cambiarEstado(Number(t.dataset.rec), 'recepcionada'); return; }
+    if (t.dataset && t.dataset.anu) {
+      if (confirm('¿Anular la solicitud #' + t.dataset.anu + '?')) {
+        cambiarEstado(Number(t.dataset.anu), 'anulada');
+      }
     }
   });
 
-  /* ---------- exportar ---------- */
+  document.addEventListener('dblclick', function (ev) {
+    const celda = ev.target.closest ? ev.target.closest('.editable') : null;
+    if (celda) editar(celda);
+  });
+
+  document.addEventListener('change', function (ev) {
+    if (ev.target && ev.target.dataset && ev.target.dataset.q) {
+      const m = ev.target.dataset.q;
+      const v = Number(ev.target.value);
+      const it = CARRITO.find(function (i) { return i.m === m; });
+      if (it && !isNaN(v) && v >= 0) {
+        it.cantidad = Math.ceil(v);
+        guardarLS(LS_CART, CARRITO);
+        pintarCarrito();
+      }
+    }
+  });
+
+  $('f-buscar').addEventListener('input', function () { texto = this.value; pintar(); });
+  $('b-carrito').addEventListener('click', function () { abrirCarrito(true); });
+  $('b-copiar').addEventListener('click', copiar);
+  $('b-columnas').addEventListener('click', configurarColumnas);
+  $('b-marcar').addEventListener('click', marcarCreada);
+  $('b-vaciar').addEventListener('click', function () {
+    if (!CARRITO.length) return;
+    if (!confirm('¿Vaciar el carrito?')) return;
+    CARRITO = [];
+    guardarLS(LS_CART, CARRITO);
+    pintarCarrito();
+  });
+
+  $('b-cargar').addEventListener('click', function () { $('f-archivo').click(); });
+  $('f-archivo').addEventListener('change', function () {
+    if (this.files && this.files[0]) subirArchivo(this.files[0]);
+    this.value = '';
+  });
+
+  ['2025', '2026'].forEach(function (anio) {
+    const sel = $('sel-' + anio);
+    if (!sel) return;
+    sel.addEventListener('change', function () {
+      SEL[Number(anio)] = Number(this.value);
+      pintar();
+    });
+  });
+
+  $('b-accion-modal').addEventListener('click', function () { if (ACCION_MODAL) ACCION_MODAL(); });
+  $('b-cerrar-modal').addEventListener('click', cerrarModal);
+  $('modal').addEventListener('click', function (ev) { if (ev.target === this) cerrarModal(); });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    if (!$('modal').classList.contains('oculto')) { cerrarModal(); return; }
+    abrirCarrito(false);
+  });
+
   $('b-exportar').addEventListener('click', function () {
-    const cab = ['material', 'descripcion', 'unidad', 'costo_unitario', 'stock', 'consumo_prom',
-      'minimo', 'manual', 'cobertura_meses', 'en_transito', 'a_solicitar', 'monto', 'estado'];
+    const cab = ['material', 'descripcion', 'unidad', 'costo_unitario', 'consumo_2025', 'consumo_2026',
+      'consumo_prom', 'minimo', 'stock', 'a_solicitar', 'monto', 'estado'];
     const lineas = [cab.join(';')].concat(visibles().map(function (x) {
-      return [x.m, '"' + x.d.replace(/"/g, '""') + '"', x.u, x.cu, x.stock, x.prom, x.min,
-        x.manual ? 'si' : 'no', x.cob == null ? '' : x.cob, x.transito, x.pedir, x.monto, x.estado].join(';');
+      const p = pedirDe(x);
+      return [x.m, '"' + x.d.replace(/"/g, '""') + '"', x.u, x.cu, valorAnio(x, 2025), valorAnio(x, 2026),
+        x.prom, x.min, x.stock, p, p * x.cu, x.estado].join(';');
     }));
     const blob = new Blob(['\ufeff' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'stock_' + (fechaCorte() || 'hoy') + '.csv';
+    a.download = 'stock_' + (corte() || 'hoy') + '.csv';
     a.click();
     URL.revokeObjectURL(a.href);
   });
 
-  /* ---------- arranque ---------- */
+  /* ---------------- arranque ---------------- */
   async function init() {
-    $('f-fecha').value = new Date().toISOString().slice(0, 10);
     try {
       await cargar();
-      $('sub').textContent = 'Mínimo = consumo promedio × 1,5 (1 mes + 15 días de reposición)';
       $('app').classList.remove('oculto');
       $('cargando').classList.add('oculto');
     } catch (e) {

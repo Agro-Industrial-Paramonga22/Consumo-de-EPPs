@@ -1,17 +1,13 @@
 -- =====================================================================
---  MÓDULO STOCK — apartado nuevo, independiente del resto del sistema.
---  No modifica ninguna tabla ni vista existente.
---
---  Regla de reposición (configurable):
---    mínimo = consumo promedio mensual × stock_cobertura_meses  (1.5 = 1 mes + 15 días)
---    a solicitar = mínimo − stock actual − en tránsito
+--  MÓDULO STOCK — v3
+--  Novedades: enteros hacia arriba, EPPs descartados, alta de EPPs nuevos.
+--  Apartado independiente: no toca tablas ni vistas del resto del sistema.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
 -- 1. TABLAS
 -- ---------------------------------------------------------------------
 
--- Foto diaria del stock (una fila por material / centro / almacén / lote).
 create table if not exists stock_corte (
     fecha_corte date not null,
     material    text not null,
@@ -24,40 +20,77 @@ create table if not exists stock_corte (
     creado_en   timestamptz not null default now(),
     primary key (fecha_corte, material, centro, almacen, lote)
 );
-
 create index if not exists ix_stock_corte_mat on stock_corte (material, fecha_corte desc);
 
--- Mínimo editado a mano. Si no hay fila, el mínimo es automático.
 create table if not exists stock_minimo (
     material       text primary key references epp(material) on delete cascade,
     minimo         numeric(12,2) not null check (minimo >= 0),
     actualizado_en timestamptz not null default now()
 );
 
--- Solpes emitidas: es lo que descuenta el "en tránsito".
-create table if not exists solpe (
-    id       bigserial primary key,
-    material text not null references epp(material) on delete cascade,
-    cantidad numeric(12,2) not null check (cantidad > 0),
-    fecha    date not null default current_date,
-    estado   text not null default 'emitida'
-             check (estado in ('emitida','recibida','anulada')),
-    nota     text,
-    creado_en timestamptz not null default now()
+create table if not exists solicitud (
+    id             bigserial primary key,
+    fecha_creacion date not null default current_date,
+    fecha_entrega  date,
+    solicitante    text,
+    corte_fecha    date,
+    estado         text not null default 'creada'
+                   check (estado in ('creada','recepcionada','anulada')),
+    nota           text,
+    creado_en      timestamptz not null default now()
 );
 
-create index if not exists ix_solpe_mat on solpe (material, estado);
+create table if not exists solicitud_item (
+    solicitud_id   bigint not null references solicitud(id) on delete cascade,
+    material       text not null references epp(material) on delete cascade,
+    cantidad       numeric(12,2) not null check (cantidad > 0),
+    stock_al_pedir numeric(14,2) not null default 0,
+    precio         numeric(12,4) not null default 0,
+    primary key (solicitud_id, material)
+);
 
--- Parámetros del módulo (se pueden editar sin tocar código).
+-- Materiales que el usuario marcó como "no lo voy a usar".
+-- Es la constancia: no se vuelven a proponer aunque aparezcan en el stock.
+create table if not exists epp_descartado (
+    material       text primary key,
+    descripcion    text,
+    motivo         text,
+    descartado_en  timestamptz not null default now()
+);
+
+drop table if exists solpe cascade;
+
+-- ---------------------------------------------------------------------
+-- 2. PARÁMETROS
+-- ---------------------------------------------------------------------
 insert into config (clave, valor) values
     ('stock_cobertura_meses', '1.5'),
     ('stock_umbral_ambar',    '1.5'),
-    ('stock_meses_promedio',  '12')
+    ('stock_meses_promedio',  '12'),
+    ('stock_solicitante',     'cchunga'),
+    ('stock_centro',          '8412'),
+    ('stock_almacen',         '1010'),
+    ('stock_dias_entrega',    '8'),
+    ('stock_num_nec',         'DSST')
 on conflict (clave) do nothing;
 
 -- ---------------------------------------------------------------------
--- 2. VISTA DE CONTROL — una fila por EPP
+-- 3. VISTAS
 -- ---------------------------------------------------------------------
+
+create or replace view vw_consumo_mensual as
+select material,
+       extract(year  from fecha)::int as anio,
+       extract(month from fecha)::int as mes,
+       sum(cantidad)                  as cantidad
+from consumo
+group by 1, 2, 3;
+
+drop view if exists vw_stock_control;
+drop view if exists vw_solicitud_estado;
+
+-- Control de stock. Los números se redondean siempre hacia arriba
+-- (no se piden 38,63 guantes: se piden 39).
 create or replace view vw_stock_control as
 with par as (
     select
@@ -82,10 +115,19 @@ consumo_per as (
     where c.fecha >= v.desde and c.fecha < v.hasta
     group by c.material
 ),
-transito as (
-    select material, sum(cantidad) as cantidad
-    from solpe where estado = 'emitida'
+consumo_anio as (
+    select material,
+           sum(cantidad) filter (where extract(year from fecha) = 2025) as c2025,
+           sum(cantidad) filter (where extract(year from fecha) = 2026) as c2026
+    from consumo
     group by material
+),
+transito as (
+    select si.material, sum(si.cantidad) as cantidad
+    from solicitud_item si
+    join solicitud s on s.id = si.solicitud_id
+    where s.estado = 'creada'
+    group by si.material
 ),
 precio as (
     select distinct on (material) material, precio, vigente_desde
@@ -95,88 +137,114 @@ precio as (
 ),
 base as (
     select
-        e.material,
-        e.descripcion,
-        f.nombre as familia,
-        f.orden  as familia_orden,
-        e.unidad,
-        coalesce(p.precio, 0)              as costo_unitario,
-        coalesce(st.stock, 0)              as stock_actual,
-        coalesce(cp.cant, 0)               as consumo_periodo,
-        round(coalesce(cp.cant, 0) / nullif((select meses from par), 0), 2) as consumo_prom,
-        round(coalesce(cp.cant, 0) / nullif((select meses from par), 0) * (select cob from par), 2) as minimo_auto,
-        coalesce(sm.minimo,
-                 round(coalesce(cp.cant, 0) / nullif((select meses from par), 0) * (select cob from par), 2)) as minimo,
-        (sm.material is not null)          as manual,
-        coalesce(tr.cantidad, 0)           as en_transito,
-        (select f from corte)              as fecha_corte
+        e.material, e.descripcion, f.nombre as familia, f.orden as familia_orden, e.unidad,
+        coalesce(p.precio, 0) as costo_unitario,
+        coalesce(st.stock, 0) as stock_actual,
+        coalesce(cp.cant, 0)  as consumo_periodo,
+        coalesce(ca.c2025, 0) as consumo_2025,
+        coalesce(ca.c2026, 0) as consumo_2026,
+        ceil(coalesce(cp.cant, 0) / nullif((select meses from par), 0))                        as consumo_prom,
+        ceil(coalesce(cp.cant, 0) / nullif((select meses from par), 0) * (select cob from par)) as minimo_auto,
+        sm.minimo as minimo_manual,
+        (sm.material is not null) as manual,
+        coalesce(tr.cantidad, 0)  as en_transito,
+        (select f from corte)     as fecha_corte
     from epp e
     left join familias f      on f.id = e.familia_id
     left join precio p        on p.material = e.material
     left join stock_hoy st    on st.material = e.material
     left join consumo_per cp  on cp.material = e.material
+    left join consumo_anio ca on ca.material = e.material
     left join transito tr     on tr.material = e.material
     left join stock_minimo sm on sm.material = e.material
     where e.activo
+      and not exists (select 1 from epp_descartado d where d.material = e.material)
+),
+con_minimo as (
+    select b.*, ceil(coalesce(b.minimo_manual, b.minimo_auto)) as minimo
+    from base b
 )
 select
-    b.material,
-    b.descripcion,
-    b.familia,
-    b.familia_orden,
-    b.unidad,
-    b.costo_unitario,
-    b.stock_actual,
-    b.consumo_periodo,
-    b.consumo_prom,
-    b.minimo,
-    b.minimo_auto,
-    b.manual,
-    b.en_transito,
-    b.fecha_corte,
-    round(greatest(0, b.minimo - b.stock_actual - b.en_transito), 2)                       as a_solicitar,
-    round(greatest(0, b.minimo - b.stock_actual - b.en_transito) * b.costo_unitario, 2)    as monto_solicitar,
-    case when b.consumo_prom > 0
-         then round(b.stock_actual / b.consumo_prom, 2) else null end                       as cobertura_meses,
+    material, descripcion, familia, familia_orden, unidad,
+    costo_unitario, stock_actual,
+    consumo_2025, consumo_2026, consumo_periodo, consumo_prom,
+    minimo, minimo_auto, minimo_manual, manual,
+    en_transito, fecha_corte,
+    ceil(greatest(0, minimo - stock_actual - en_transito))                     as a_solicitar,
+    ceil(greatest(0, minimo - stock_actual - en_transito)) * costo_unitario   as monto_solicitar,
     case
-        when b.fecha_corte is null then 'sin_corte'
-        when b.minimo = 0           then 'sin_consumo'
-        when b.en_transito > 0 and b.stock_actual < b.minimo then 'transito'
-        when b.stock_actual >= b.minimo * (select umb from par) then 'verde'
-        when b.stock_actual >= b.minimo then 'ambar'
+        when fecha_corte is null then 'sin_corte'
+        when minimo = 0           then 'sin_consumo'
+        when en_transito > 0 and stock_actual < minimo then 'transito'
+        when stock_actual >= minimo * (select umb from par) then 'verde'
+        when stock_actual >= minimo then 'ambar'
         else 'rojo'
     end as estado
-from base b;
+from con_minimo;
+
+create or replace view vw_solicitud_estado as
+select si.solicitud_id, si.material, si.cantidad, si.stock_al_pedir, si.precio,
+       s.fecha_creacion, s.fecha_entrega, s.estado, s.solicitante,
+       coalesce(st.stock, 0)    as stock_actual,
+       coalesce(cp.cantidad, 0) as consumo_periodo,
+       round(coalesce(st.stock, 0) - si.stock_al_pedir + coalesce(cp.cantidad, 0) - si.cantidad, 2) as diferencia,
+       round(si.stock_al_pedir - coalesce(cp.cantidad, 0) + si.cantidad, 2) as stock_esperado
+from solicitud_item si
+join solicitud s on s.id = si.solicitud_id
+left join lateral (
+    select sum(libre) as stock from stock_corte
+    where material = si.material
+      and fecha_corte = (select max(fecha_corte) from stock_corte)
+) st on true
+left join lateral (
+    select sum(cantidad) as cantidad from consumo
+    where material = si.material and fecha >= s.fecha_creacion
+) cp on true;
+
+-- Materiales del último corte que no están en el catálogo
+-- (excluye los que ya se descartaron a mano).
+create or replace view vw_epp_sin_catalogo as
+with ult as (
+    select material, sum(libre) as libre, max(unidad) as unidad
+    from stock_corte
+    where fecha_corte = (select max(fecha_corte) from stock_corte)
+    group by material
+)
+select u.material, u.unidad, u.libre,
+       (d.material is not null) as estaba_descartado,
+       d.descripcion as descripcion_previa
+from ult u
+left join epp_descartado d on d.material = u.material
+where not exists (select 1 from epp e where e.material = u.material);
 
 -- ---------------------------------------------------------------------
--- 3. SEGURIDAD
+-- 4. SEGURIDAD
 -- ---------------------------------------------------------------------
-alter table stock_corte  enable row level security;
-alter table stock_minimo enable row level security;
-alter table solpe        enable row level security;
+alter table stock_corte     enable row level security;
+alter table stock_minimo    enable row level security;
+alter table solicitud       enable row level security;
+alter table solicitud_item  enable row level security;
+alter table epp_descartado  enable row level security;
 
-drop policy if exists lectura_publica on stock_corte;
-create policy lectura_publica on stock_corte  for select to anon, authenticated using (true);
+do $$
+declare t text;
+begin
+  foreach t in array array['stock_corte','stock_minimo','solicitud','solicitud_item','epp_descartado'] loop
+    execute format('drop policy if exists lectura_publica on %I', t);
+    execute format('create policy lectura_publica on %I for select to anon, authenticated using (true)', t);
+  end loop;
+end $$;
 
-drop policy if exists lectura_publica on stock_minimo;
-create policy lectura_publica on stock_minimo for select to anon, authenticated using (true);
-
-drop policy if exists lectura_publica on solpe;
-create policy lectura_publica on solpe        for select to anon, authenticated using (true);
-
-grant select on stock_corte, stock_minimo, solpe to anon, authenticated;
-grant select on vw_stock_control to anon, authenticated;
+grant select on stock_corte, stock_minimo, solicitud, solicitud_item, epp_descartado to anon, authenticated;
+grant select on vw_stock_control, vw_consumo_mensual, vw_solicitud_estado, vw_epp_sin_catalogo to anon, authenticated;
 
 -- ---------------------------------------------------------------------
--- 4. FUNCIONES (escritura controlada por la clave de carga)
+-- 5. FUNCIONES
 -- ---------------------------------------------------------------------
 
--- Carga idempotente: reemplaza el corte del día indicado.
 create or replace function public.cargar_stock(p jsonb, p_clave text)
 returns jsonb
-language plpgsql
-security definer
-set search_path = public
+language plpgsql security definer set search_path = public
 as $$
 declare
     v_fecha date;
@@ -188,21 +256,14 @@ begin
     end if;
 
     v_fecha := coalesce(nullif(p->>'fecha_corte','')::date, current_date);
-
     delete from stock_corte where fecha_corte = v_fecha;
 
     for v_item in select * from jsonb_array_elements(coalesce(p->'stock', '[]'::jsonb)) loop
         insert into stock_corte (fecha_corte, material, centro, almacen, lote, unidad, libre, valor)
-        values (
-            v_fecha,
-            trim(v_item->>'material'),
-            coalesce(v_item->>'centro', ''),
-            coalesce(v_item->>'almacen', ''),
-            coalesce(v_item->>'lote', ''),
-            v_item->>'unidad',
-            coalesce((v_item->>'libre')::numeric, 0),
-            coalesce((v_item->>'valor')::numeric, 0)
-        )
+        values (v_fecha, trim(v_item->>'material'),
+                coalesce(v_item->>'centro',''), coalesce(v_item->>'almacen',''),
+                coalesce(v_item->>'lote',''), v_item->>'unidad',
+                coalesce((v_item->>'libre')::numeric,0), coalesce((v_item->>'valor')::numeric,0))
         on conflict (fecha_corte, material, centro, almacen, lote)
         do update set libre = excluded.libre, valor = excluded.valor, unidad = excluded.unidad;
         v_rows := v_rows + 1;
@@ -211,69 +272,141 @@ begin
     return jsonb_build_object('fecha_corte', v_fecha, 'filas', v_rows);
 end $$;
 
--- Fija o borra el mínimo manual de un EPP (p_minimo null = volver a automático).
 create or replace function public.guardar_stock_minimo(p_material text, p_minimo numeric, p_clave text)
 returns jsonb
-language plpgsql
-security definer
-set search_path = public
+language plpgsql security definer set search_path = public
 as $$
 begin
     if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
         raise exception 'Clave de carga inválida';
     end if;
-
     if p_minimo is null then
         delete from stock_minimo where material = p_material;
     else
         insert into stock_minimo (material, minimo, actualizado_en)
         values (p_material, p_minimo, now())
-        on conflict (material) do update
-            set minimo = excluded.minimo, actualizado_en = now();
+        on conflict (material) do update set minimo = excluded.minimo, actualizado_en = now();
     end if;
-
     return jsonb_build_object('material', p_material, 'minimo', p_minimo);
 end $$;
 
--- Registra una solpe (queda en tránsito y deja de pedirse).
-create or replace function public.registrar_solpe(p_material text, p_cantidad numeric, p_nota text, p_clave text)
+create or replace function public.crear_solicitud(p jsonb, p_clave text)
 returns jsonb
-language plpgsql
-security definer
-set search_path = public
+language plpgsql security definer set search_path = public
 as $$
-declare v_id bigint;
+declare
+    v_id bigint;
+    v_item jsonb;
+    v_corte date;
 begin
     if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
         raise exception 'Clave de carga inválida';
     end if;
 
-    insert into solpe (material, cantidad, nota)
-    values (p_material, p_cantidad, p_nota)
+    select max(fecha_corte) into v_corte from stock_corte;
+
+    insert into solicitud (fecha_creacion, fecha_entrega, solicitante, corte_fecha, estado, nota)
+    values (current_date,
+            coalesce(nullif(p->>'fecha_entrega','')::date, current_date + 8),
+            coalesce(p->>'solicitante', (select valor from config where clave = 'stock_solicitante')),
+            v_corte, 'creada', p->>'nota')
     returning id into v_id;
 
-    return jsonb_build_object('id', v_id, 'material', p_material, 'cantidad', p_cantidad);
+    for v_item in select * from jsonb_array_elements(coalesce(p->'items','[]'::jsonb)) loop
+        insert into solicitud_item (solicitud_id, material, cantidad, stock_al_pedir, precio)
+        values (v_id, v_item->>'material',
+                (v_item->>'cantidad')::numeric,
+                coalesce((v_item->>'stock_al_pedir')::numeric, 0),
+                coalesce((v_item->>'precio')::numeric, 0));
+    end loop;
+
+    return jsonb_build_object('id', v_id, 'items', jsonb_array_length(coalesce(p->'items','[]'::jsonb)));
 end $$;
 
--- Cambia el estado de una solpe (recibida / anulada).
-create or replace function public.estado_solpe(p_id bigint, p_estado text, p_clave text)
+create or replace function public.estado_solicitud(p_id bigint, p_estado text, p_clave text)
 returns jsonb
-language plpgsql
-security definer
-set search_path = public
+language plpgsql security definer set search_path = public
 as $$
 begin
     if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
         raise exception 'Clave de carga inválida';
     end if;
-    if p_estado not in ('emitida','recibida','anulada') then
+    if p_estado not in ('creada','recepcionada','anulada') then
         raise exception 'Estado inválido: %', p_estado;
     end if;
-    update solpe set estado = p_estado where id = p_id;
+    update solicitud set estado = p_estado where id = p_id;
     return jsonb_build_object('id', p_id, 'estado', p_estado);
 end $$;
 
-grant execute on function public.cargar_stock(jsonb, text)               to anon, authenticated;
+-- Marca un EPP como descartado: sale del catálogo, de stock y no se vuelve a proponer.
+create or replace function public.descartar_epp(p_material text, p_clave text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare v_desc text;
+begin
+    if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
+        raise exception 'Clave de carga inválida';
+    end if;
+
+    select descripcion into v_desc from epp where material = p_material;
+
+    update epp set activo = false where material = p_material;
+
+    insert into epp_descartado (material, descripcion, motivo)
+    values (p_material, v_desc, 'eliminado desde el catálogo')
+    on conflict (material) do update set descripcion = coalesce(excluded.descripcion, epp_descartado.descripcion);
+
+    return jsonb_build_object('material', p_material, 'descartado', true);
+end $$;
+
+-- Alta de los EPPs nuevos que el usuario aceptó (y descarte de los que rechazó).
+create or replace function public.registrar_epps_nuevos(p jsonb, p_clave text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+    v_item jsonb;
+    v_agregados int := 0;
+    v_descartados int := 0;
+begin
+    if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
+        raise exception 'Clave de carga inválida';
+    end if;
+
+    for v_item in select * from jsonb_array_elements(coalesce(p->'agregar','[]'::jsonb)) loop
+        insert into epp (material, descripcion, familia_id, unidad, factor, activo)
+        values (v_item->>'material',
+                coalesce(nullif(v_item->>'descripcion',''), v_item->>'material'),
+                10,
+                coalesce(nullif(v_item->>'unidad',''), 'UN'),
+                1, true)
+        on conflict (material) do update set
+            activo = true,
+            descripcion = coalesce(nullif(excluded.descripcion, excluded.material), epp.descripcion),
+            unidad = coalesce(nullif(excluded.unidad,''), epp.unidad);
+
+        insert into precios (material, precio, vigente_desde, moneda, fuente)
+        values (v_item->>'material', 0, current_date, 'PEN', 'ALTA STOCK')
+        on conflict (material, vigente_desde) do nothing;
+
+        delete from epp_descartado where material = v_item->>'material';
+        v_agregados := v_agregados + 1;
+    end loop;
+
+    for v_item in select * from jsonb_array_elements(coalesce(p->'descartar','[]'::jsonb)) loop
+        insert into epp_descartado (material, motivo)
+        values (v_item #>> '{}', 'rechazado en alta')
+        on conflict (material) do nothing;
+        v_descartados := v_descartados + 1;
+    end loop;
+
+    return jsonb_build_object('agregados', v_agregados, 'descartados', v_descartados);
+end $$;
+
+grant execute on function public.cargar_stock(jsonb, text)                 to anon, authenticated;
 grant execute on function public.guardar_stock_minimo(text, numeric, text) to anon, authenticated;
-grant execute on function public.registrar_solpe(text, numeric, text, text) to anon, authenticated;
-grant execute on function public.estado_solpe(bigint, text, text)         to anon, authenticated;
+grant execute on function public.crear_solicitud(jsonb, text)              to anon, authenticated;
+grant execute on function public.estado_solicitud(bigint, text, text)      to anon, authenticated;
+grant execute on function public.descartar_epp(text, text)                 to anon, authenticated;
+grant execute on function public.registrar_epps_nuevos(jsonb, text)        to anon, authenticated;

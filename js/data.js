@@ -223,18 +223,21 @@ window.Datos = (function () {
     },
 
     desactivarEPP: async function (material) {
-      const url = CFG.SUPABASE_URL + '/rest/v1/epp?material=eq.' + material;
-      const headers = {
-        'apikey': CFG.SUPABASE_KEY,
-        'Authorization': 'Bearer ' + CFG.SUPABASE_KEY,
-        'Content-Type': 'application/json'
-      };
-      const r = await fetch(url, {
-        method: 'PATCH', headers: headers, body: JSON.stringify({ activo: false })
+      // Elimina del catálogo Y deja constancia en epp_descartado, para que no
+      // vuelva a aparecer cuando se recargue el stock.
+      const r = await fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/descartar_epp', {
+        method: 'POST',
+        headers: {
+          'apikey': CFG.SUPABASE_KEY,
+          'Authorization': 'Bearer ' + CFG.SUPABASE_KEY,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ p_material: material, p_clave: CFG.CLAVE_CARGA })
       });
       if (!r.ok) throw new Error('Error al eliminar: ' + (await r.text()));
       cache.delete('columnas');
       cache.delete('matriz');
+      cache.delete('consumo');
       return true;
     },
 
