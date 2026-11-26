@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control de Stock · Consumo de EPPs</title>
+<link rel="stylesheet" href="css/estilos.css?v=1.2.0">
+<style>
+  .stock-tabla { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .stock-tabla th { position: sticky; top: 0; background: #f8fafc; text-align: right; padding: 8px 8px;
+    font-size: 11px; text-transform: uppercase; letter-spacing: .03em; color: #64748b;
+    border-bottom: 1px solid #e2e8f0; cursor: pointer; white-space: nowrap; z-index: 2; }
+  .stock-tabla th:first-child, .stock-tabla th:nth-child(2) { text-align: left; }
+  .stock-tabla td { padding: 7px 8px; border-bottom: 1px solid #f1f5f9; text-align: right; white-space: nowrap; }
+  .stock-tabla td:first-child, .stock-tabla td:nth-child(2) { text-align: left; }
+  .stock-tabla tbody tr:hover { background: #f8fafc; }
+  .stock-tabla .nom { font-weight: 600; color: #1e293b; white-space: normal; }
+  .stock-tabla .cod { font-size: 11px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+    letter-spacing: .02em; text-transform: uppercase; }
+  .p-rojo    { background: #fee2e2; color: #b91c1c; }
+  .p-ambar   { background: #fef3c7; color: #b45309; }
+  .p-verde   { background: #dcfce7; color: #15803d; }
+  .p-transito{ background: #dbeafe; color: #1d4ed8; }
+  .p-gris    { background: #f1f5f9; color: #64748b; }
+  .fila-rojo  td { background: #fff7f7; }
+  .fila-ambar td { background: #fffdf5; }
+  .min-celda { cursor: pointer; border-bottom: 1px dashed #cbd5e1; }
+  .min-celda:hover { background: #eef2ff; }
+  .min-input { width: 74px; padding: 2px 4px; text-align: right; border: 1px solid #6366f1;
+    border-radius: 4px; font-size: 12.5px; }
+  .tag-manual { font-size: 9.5px; color: #7c3aed; font-weight: 700; margin-left: 3px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { border: 1px solid #e2e8f0; background: #fff; color: #475569; border-radius: 999px;
+    padding: 5px 12px; font-size: 12px; cursor: pointer; }
+  .chip.act { background: #0f172a; color: #fff; border-color: #0f172a; }
+  .barra { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+  .barra label { font-size: 11px; color: #64748b; display: block; margin-bottom: 3px; }
+  .barra input[type=text], .barra input[type=date] { padding: 7px 9px; border: 1px solid #cbd5e1;
+    border-radius: 6px; font-size: 13px; }
+  .btn-sec { background: #fff; border: 1px solid #cbd5e1; color: #0f172a; padding: 7px 12px;
+    border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .btn-sec:hover { background: #f8fafc; }
+  .btn-mini { padding: 3px 9px; font-size: 11.5px; border-radius: 5px; }
+  .aviso { font-size: 12px; color: #b45309; background: #fffbeb; border: 1px solid #fde68a;
+    border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  .kpis.k4 { grid-template-columns: repeat(4, 1fr); }
+  .kpi-icon.emoji { background: #f8fafc !important; font-size: 16px; justify-content: center; }
+  @media (max-width: 1100px) { .kpis.k4 { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">EPP</div>
+    <div>
+      <h1>Control de Stock</h1>
+      <p id="sub">Cargando…</p>
+    </div>
+  </div>
+  <nav>
+    <a href="index.html">Matriz</a>
+    <a href="consumo.html">Consumo por persona</a>
+    <a href="epps.html">Catálogo EPPs</a>
+    <a href="stock.html" class="activo">Stock</a>
+    <a href="actualizar.html">Actualizar datos</a>
+    <details class="nav-mas">
+      <summary>Más</summary>
+      <div class="lista">
+        <a href="uniformes.html">Matriz Uniformes</a>
+        <a href="consumo_uniformes.html">Consumo Uniformes</a>
+        <a href="actualizar_uniformes.html">Actualizar Uniformes</a>
+      </div>
+    </details>
+  </nav>
+</header>
+
+<main>
+
+  <div id="cargando" class="card cargando">
+    <div class="spinner"></div>
+    Cargando datos…
+  </div>
+
+  <div id="app" class="oculto">
+
+    <div id="sin-corte" class="aviso oculto">
+      Todavía no hay ningún corte de stock cargado. Subí el Excel de SAP para empezar.
+    </div>
+
+    <section class="kpis k4">
+      <div class="kpi">
+        <div class="kpi-icon emoji">&#128308;</div>
+        <div class="kpi-content">
+          <div class="lbl">Bajo mínimo (rojo)</div>
+          <div class="val" id="k-rojo">—</div>
+          <div class="sub" id="k-rojo-sub"></div>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-icon emoji">&#128993;</div>
+        <div class="kpi-content">
+          <div class="lbl">Cerca del mínimo (ámbar)</div>
+          <div class="val" id="k-ambar">—</div>
+          <div class="sub">se van a rojo en el próximo corte</div>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-icon emoji">&#128176;</div>
+        <div class="kpi-content">
+          <div class="lbl">Monto a solicitar</div>
+          <div class="val" id="k-monto">—</div>
+          <div class="sub" id="k-monto-sub"></div>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-icon emoji">&#128197;</div>
+        <div class="kpi-content">
+          <div class="lbl">Corte de stock</div>
+          <div class="val" id="k-corte" style="font-size:22px">—</div>
+          <div class="sub" id="k-corte-sub"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom:14px">
+      <div class="barra" style="justify-content: space-between">
+        <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+          <div>
+            <label for="f-buscar">Buscar EPP</label>
+            <input type="text" id="f-buscar" placeholder="código o descripción" spellcheck="false">
+          </div>
+          <div class="chips" id="chips" style="align-self:center">
+            <button class="chip act" data-f="todos" type="button">Todos</button>
+            <button class="chip" data-f="rojo" type="button">Rojo</button>
+            <button class="chip" data-f="ambar" type="button">Ámbar</button>
+            <button class="chip" data-f="transito" type="button">En tránsito</button>
+            <button class="chip" data-f="verde" type="button">Verde</button>
+            <button class="chip" data-f="sin_consumo" type="button">Sin consumo</button>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+          <div>
+            <label for="f-fecha">Corte del archivo</label>
+            <input type="date" id="f-fecha">
+          </div>
+          <div>
+            <label for="f-archivo">Excel de stock (SAP)</label>
+            <input type="file" id="f-archivo" accept=".xlsx,.xls" style="font-size:12px">
+          </div>
+          <button id="b-subir" class="btn-primario" type="button">Subir corte</button>
+          <button id="b-exportar" class="btn-sec" type="button">Exportar CSV</button>
+        </div>
+      </div>
+      <div id="estado-carga" style="font-size:12.5px;color:#64748b;margin-top:10px"></div>
+    </section>
+
+    <div class="tabla-wrap" style="max-height: 62vh; overflow:auto">
+      <table class="stock-tabla" id="tabla">
+        <thead>
+          <tr>
+            <th style="width:96px">Estado</th>
+            <th>Código</th>
+            <th style="text-align:left">EPP</th>
+            <th>U.M.</th>
+            <th>C/U</th>
+            <th>Stock</th>
+            <th>Consumo/mes</th>
+            <th title="Doble clic para editar">Mínimo</th>
+            <th>Cobertura</th>
+            <th>En tránsito</th>
+            <th>A solicitar</th>
+            <th>Monto</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="cuerpo"></tbody>
+      </table>
+    </div>
+
+    <div class="pie">
+      <div class="leyenda">
+        <span><span class="pill p-rojo">rojo</span> stock bajo el mínimo</span>
+        <span><span class="pill p-ambar">ámbar</span> hasta 1,5× el mínimo</span>
+        <span><span class="pill p-verde">verde</span> holgado</span>
+        <span><span class="pill p-transito">tránsito</span> solpe emitida</span>
+        <span>Mínimo con <b>M</b> = editado a mano · doble clic para cambiarlo</span>
+      </div>
+      <div id="contador" style="color:#94a3b8"></div>
+    </div>
+
+    <section class="card" style="margin-top:18px">
+      <h2 style="margin:0 0 10px;font-size:15px">Solpes en tránsito</h2>
+      <div id="transito-lista" style="font-size:13px;color:#64748b">Sin solpes abiertas.</div>
+    </section>
+
+  </div>
+</main>
+
+<script src="js/vendor/xlsx.full.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/stock.js?v=1.0.0"></script>
+</body>
+</html>
