@@ -213,12 +213,11 @@
         const pedir = pedirDe(x);
         const editado = Object.prototype.hasOwnProperty.call(EDIT, x.m);
         const monto = pedir * x.cu;
-        const cls = x.estado === 'rojo' ? 'fila-rojo' : (x.estado === 'ambar' ? 'fila-ambar' : '');
         const sol = solicitudAbierta(x.m);
         const v25 = valorAnio(x, 2025);
         const v26 = valorAnio(x, 2026);
 
-        return '<tr class="' + cls + '" data-m="' + esc(x.m) + '">'
+        return '<tr data-m="' + esc(x.m) + '">'
           + '<td><span class="pill ' + CLASE[x.estado] + '">' + ETIQUETA[x.estado] + '</span></td>'
           + '<td class="cod">' + esc(x.m) + '</td>'
           + '<td class="nom">' + esc(x.d) + '<div class="fam">' + esc(x.f || '') + '</div></td>'
@@ -229,31 +228,36 @@
           + '<td class="mes" data-mes="' + esc(x.m) + '" data-anio="2026" title="Ver mes a mes">'
           + (v26 ? nf.format(v26) : '—') + '</td>'
           + '<td>' + nf.format(x.prom) + '</td>'
-          + '<td class="editable" data-edit="min" data-m="' + esc(x.m) + '" data-v="' + x.min
-          + '" title="Automático: ' + nf.format(x.minAuto) + ' — doble clic para editar">'
+                    + '<td class="stock-dato' + (x.stock === 0 ? ' stock-cero' : '') + '">'
+          + '<b>' + nf.format(x.stock) + '</b></td>'
+          + '<td class="editable stock-dato" data-edit="min" data-m="' + esc(x.m) + '" data-v="' + x.min
+          + '" title="Mínimo ' + (x.manual ? 'manual' : 'automático')
+          + ' · Automático: ' + nf.format(x.minAuto) + ' · Doble clic para editar">'
           + nf.format(x.min) + (x.manual ? '<span class="tag-manual">M</span>' : '') + '</td>'
-          + '<td><b>' + nf.format(x.stock) + '</b></td>'
-          + '<td class="editable" data-edit="pedir" data-m="' + esc(x.m) + '" data-v="' + pedir
-          + '" title="Doble clic para editar la cantidad">'
+          + '<td class="editable stock-dato stock-pedir" data-edit="pedir" data-m="' + esc(x.m) + '" data-v="' + pedir
+          + '" title="Faltan para el mínimo: ' + nf.format(Math.max(0, x.min - x.stock))
+          + ' · En tránsito: ' + nf.format(x.transito)
+          + (editado ? ' · Cantidad ajustada manualmente' : '')
+          + ' · Doble clic para editar">'
           + (pedir > 0 ? '<b>' + nf.format(pedir) + '</b>' : '—')
           + (editado ? '<span class="tag-manual">E</span>' : '') + '</td>'
           + '<td>' + (monto > 0 ? 'S/ ' + soles.format(monto) : '—') + '</td>'
           + '<td>' + (sol ? '<span class="badge-sol" data-sol="' + sol.id + '">#' + sol.id + '</span>' : '') + '</td>'
-          + '<td><button class="btn-add" data-add="' + esc(x.m) + '" title="Agregar al carrito"'
-          + (pedir > 0 ? '' : ' disabled style="opacity:.3;cursor:default"') + '>+</button></td>'
+          + '<td><button type="button" class="btn-add" data-add="' + esc(x.m) + '"'
+          + ' data-puede-agregar="' + (pedir > 0 ? '1' : '0') + '">+</button></td>'
           + '</tr>';
       }).join('');
     }
 
-    $('contador').textContent = v.length + ' de ' + FILAS.length + ' EPPs';
+       $('contador').textContent = v.length + ' de ' + FILAS.length + ' EPPs';
     pintarCarrito();
     pintarSolicitudes();
-  }
- pintarContadorNotificaciones();
 
     if ($('notificaciones').open) {
       pintarListaNotificaciones();
     }
+  }
+
   function pintarSolicitudes() {
     const cont = $('solicitudes');
     if (!SOLICITUDES.length) {
@@ -424,19 +428,59 @@
     const total = CARRITO.reduce(function (t, i) { return t + i.cantidad * i.cu; }, 0);
     $('cart-total').textContent = 'S/ ' + soles.format(total);
     pintarContadorNotificaciones();
+        $('b-carrito').classList.toggle('carrito-con-items', CARRITO.length > 0);
+
+    const cantidades = new Map(
+      CARRITO.map(linea => [String(linea.m), linea.cantidad])
+    );
+
+    $('cuerpo').querySelectorAll('button[data-add]').forEach(function (boton) {
+      const cantidad = cantidades.get(boton.dataset.add);
+      const enCarrito = cantidad !== undefined;
+
+      boton.classList.toggle('en-carrito', enCarrito);
+      boton.disabled = !enCarrito && boton.dataset.puedeAgregar !== '1';
+      boton.textContent = enCarrito ? 'En carrito · ' + nf.format(cantidad) : '+';
+      boton.title = enCarrito ? 'Abrir carrito' : 'Agregar al carrito';
+      boton.setAttribute(
+        'aria-label',
+        enCarrito ? 'Abrir carrito: ' + nf.format(cantidad) + ' unidades' : 'Agregar al carrito'
+      );
+    });
   }
 
   function agregar(material) {
-    const x = FILAS.find(function (f) { return f.m === material; });
+    const x = FILAS.find(fila => String(fila.m) === String(material));
     if (!x) return;
-    const cant = pedirDe(x);
-    if (cant <= 0) return;
-    const existe = CARRITO.find(function (i) { return i.m === material; });
-    if (existe) existe.cantidad = Math.ceil(existe.cantidad + cant);
-    else CARRITO.push({ m: x.m, d: x.d, u: x.u, cu: x.cu, cantidad: Math.ceil(cant), stock: x.stock });
-    guardarLS(LS_CART, CARRITO);
+
+    const existe = CARRITO.some(linea => String(linea.m) === String(material));
+    if (existe) {
+      abrirCarrito(true);
+      return;
+    }
+
+    const cantidad = Math.ceil(pedirDe(x));
+    if (!Number.isFinite(cantidad) || cantidad <= 0) return;
+
+    const siguiente = CARRITO.concat({
+      m: x.m,
+      d: x.d,
+      u: x.u,
+      cu: x.cu,
+      cantidad: cantidad,
+      stock: x.stock
+    });
+
+    try {
+      guardarLS(LS_CART, siguiente);
+    } catch {
+      toast('No se pudo guardar el carrito en este navegador.');
+      return;
+    }
+
+    CARRITO = siguiente;
     pintarCarrito();
-    abrirCarrito(true);
+    toast(x.d + ' · En carrito: ' + nf.format(cantidad));
   }
 
   function abrirCarrito(abrir) {

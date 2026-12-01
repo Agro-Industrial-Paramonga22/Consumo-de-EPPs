@@ -26,8 +26,6 @@
   .p-verde   { background: #dcfce7; color: #15803d; }
   .p-transito{ background: #dbeafe; color: #1d4ed8; }
   .p-gris    { background: #f1f5f9; color: #64748b; }
-  .fila-rojo  td { background: #fff8f8; }
-  .fila-ambar td { background: #fffdf4; }
   .editable { cursor: pointer; border-bottom: 1px dashed #cbd5e1; }
   .editable:hover { background: #eef2ff; }
   .edit-input { width: 72px; padding: 2px 4px; text-align: right; border: 1px solid #6366f1;
@@ -230,6 +228,82 @@
   border: 1px solid #cbd5e1;
   border-radius: 6px;
 }
+/* Tabla de Control de Stock */
+.stock-tabla {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-tabla th:nth-child(3),
+.stock-tabla td.nom {
+  position: sticky;
+  left: 0;
+}
+
+.stock-tabla th:nth-child(3) {
+  z-index: 3;
+}
+
+.stock-tabla td.nom {
+  z-index: 1;
+  background: #fff;
+  min-width: 220px;
+  font-weight: 550;
+  box-shadow: 1px 0 #e2e8f0;
+}
+
+.stock-tabla tbody tr:hover td.nom {
+  background: #f8fafc;
+}
+
+.stock-tabla .cod,
+.stock-tabla .fam {
+  color: #536779;
+}
+
+.stock-tabla .sel-mes {
+  width: 110px;
+}
+
+.stock-tabla th:nth-child(6),
+.stock-tabla th:nth-child(7) {
+  width: 118px;
+}
+
+.stock-tabla th:nth-child(n+9):nth-child(-n+11),
+.stock-tabla td.stock-dato {
+  background: #f5f9f8;
+}
+
+.stock-tabla td.stock-cero {
+  color: #b91c1c;
+}
+
+.stock-tabla td.stock-pedir {
+  color: #096953;
+}
+
+.stock-tabla .stock-col-carrito {
+  min-width: 112px;
+}
+
+.stock-tabla .btn-add.en-carrito {
+  width: auto;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border-color: #c5ded6;
+  background: #edf7f3;
+  color: #125e4d;
+  white-space: nowrap;
+}
+
+#b-carrito.carrito-con-items {
+  border-color: #08775f;
+  background: #08775f;
+  color: #fff;
+}
 </style>
 </head>
 <body>
@@ -390,6 +464,6 @@
 <script src="js/vendor/xlsx.full.min.js"></script>
 <script src="js/config.js"></script>
 <script src="js/notificaciones-nav.js?v=1"></script>
-<script src="js/stock.js?v=3.0.1"></script>
+<script src="js/stock.js?v=3.0.3"></script>
 </body>
 </html>
