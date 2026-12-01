@@ -1,165 +1,137 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Matriz de EPPs por puesto · Consumo de EPPs</title>
-<link rel="stylesheet" href="css/estilos.css?v=1.2.0">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matriz de EPPs por puesto · Consumo de EPPs</title>
+  <link rel="stylesheet" href="css/estilos.css?v=1.2.3">
 </head>
-<body>
 
-<header class="topbar">
-  <div class="brand">
-    <div class="logo">EPP</div>
-    <div>
-      <h1>Matriz de EPPs por puesto de trabajo</h1>
-      <p>Cargando…</p>
-    </div>
-  </div>
-  <nav>
-    <a href="index.html" class="activo">Matriz</a>
-    <a href="consumo.html">Consumo por persona</a>
-    <a href="epps.html">Catálogo EPPs</a>
-    <a href="stock.html">Stock</a>
-    <a href="actualizar.html">Actualizar datos</a>
-    <details class="nav-mas">
-      <summary>Más</summary>
-      <div class="lista">
-        <a href="uniformes.html">Matriz Uniformes</a>
-        <a href="consumo_uniformes.html">Consumo Uniformes</a>
-        <a href="actualizar_uniformes.html">Actualizar Uniformes</a>
-      </div>
-    </details>
-  </nav>
-</header>
-
-<main>
-
-  <div id="cargando" class="card cargando">
-    <div class="spinner"></div>
-    Cargando datos…
-  </div>
-
-  <div id="app" class="oculto">
-
-      <section class="card filtros" style="position: relative;">
-                    <!-- BARRA DE HERRAMIENTAS ARRIBA A LA DERECHA (En columna) -->
-      <div style="position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 10;">
-        
-        <!-- Fila 1: Exportar y Limpiar -->
-        <div style="display: flex; gap: 8px; align-items: center;">
-          <button id="b-exportar" class="btn-exportar-verde" type="button" style="padding: 6px 12px; margin: 0;">
-            ⬇ Exportar matriz
-          </button>
-          <button id="b-limpiar" type="button" title="Limpiar filtros" 
-                  style="background: #f1f5f9; border: 1px solid #e2e8f0; color: #64748b; cursor: pointer; border-radius: 6px; padding: 6px; display: flex; align-items: center; justify-content: center; transition: all 0.2s;" 
-                  onmouseover="this.style.color='#ef4444'; this.style.borderColor='#fca5a5'; this.style.background='#fef2f2';" 
-                  onmouseout="this.style.color='#64748b'; this.style.borderColor='#e2e8f0'; this.style.background='#f1f5f9';">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" style="width: 16px; height: 16px;">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
-            </svg>
-          </button>
-        </div>
-
-        <!-- Fila 2: Pantalla Completa -->
-        <button id="btn-fullscreen" class="btn-exportar-verde" type="button" style="background:#fff; color:#0f172a; border-color:#cbd5e1; padding: 6px 12px; margin: 0;">
-          ⛶ Pantalla Completa
-        </button>
-        
-      </div>
-      <div class="f-group">
-        <label for="f-gerencia">Gerencia</label>
-        <div class="combo" id="c-gerencia">
-          <input type="text" id="f-gerencia" spellcheck="false" placeholder="Todas las gerencias">
-          <button type="button" class="combo-btn" tabindex="-1" aria-label="Abrir lista">▼</button>
-          <div class="combo-list oculto" role="listbox"></div>
-        </div>
-      </div>
-      <div class="f-group">
-        <label for="f-seccion">Sección</label>
-        <div class="combo" id="c-seccion">
-          <input type="text" id="f-seccion" spellcheck="false" placeholder="Todas las secciones">
-          <button type="button" class="combo-btn" tabindex="-1" aria-label="Abrir lista">▼</button>
-          <div class="combo-list oculto" role="listbox"></div>
-        </div>
-      </div>
-      <div class="f-group">
-        <label for="f-ceco">Lugar de trabajo (CECO)</label>
-        <div class="combo" id="c-ceco">
-          <input type="text" id="f-ceco" spellcheck="false" placeholder="Todos los lugares">
-          <button type="button" class="combo-btn" tabindex="-1" aria-label="Abrir lista">▼</button>
-          <div class="combo-list oculto" role="listbox"></div>
-        </div>
-      </div>
-      <div class="f-group">
-        <label for="f-puesto">Puesto</label>
-        <div class="combo" id="c-puesto">
-          <input type="text" id="f-puesto" spellcheck="false" placeholder="Todos los puestos">
-          <button type="button" class="combo-btn" tabindex="-1" aria-label="Abrir lista">▼</button>
-          <div class="combo-list oculto" role="listbox"></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="kpis">
-      <div class="kpi">
-        <div class="kpi-icon">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
-        </div>
-        <div class="kpi-content">
-          <div class="lbl">Plazas (puesto + lugar)</div>
-          <div class="val" id="k-plazas">—</div>
-          <div class="sub" id="k-plazas-sub"></div>
-        </div>
-      </div>
-      
-      <div class="kpi">
-        <div class="kpi-icon">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
-        </div>
-        <div class="kpi-content">
-          <div class="lbl">EPPs en la matriz</div>
-          <div class="val" id="k-epps">—</div>
-          <div class="sub">son base en al menos un puesto</div>
-        </div>
-      </div>
-    </section>
-
-    <div class="tabla-wrap">
-      <table class="matriz" id="matriz">
-        <colgroup id="matriz-colgroup"></colgroup>
-        <thead id="matriz-head"></thead>
-        <tbody id="matriz-body"></tbody>
-      </table>
+<body class="pagina-matriz">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Consumo de EPPs</h1>
     </div>
 
-    <div class="pie">
-      <div class="leyenda">
-        <span><span class="muestra" style="background:#059669"></span> EPP de consumo base del puesto</span>
-        <span>lo adicional (unos pocos) no se marca: está en el detalle de la fila</span>
-        <span><span class="pendiente">sin consumo</span> plaza sin ningún registro</span>
-      </div>
-      <div id="contador" style="color:#94a3b8"></div>
+    <nav aria-label="Navegación principal">
+      <a href="index.html" class="activo" aria-current="page">Matriz</a>
+      <a href="consumo.html">Consumo por persona</a>
+      <a href="epps.html">Catálogo EPPs</a>
+      <a href="stock.html">Stock</a>
+      <a href="stock.html#alertas-stock" class="nav-notificaciones"
+   data-alertas-stock aria-label="Notificaciones de stock">
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none"
+       stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+       stroke-linejoin="round" aria-hidden="true">
+    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+    <path d="M10 21h4"/>
+  </svg>
+  <span class="notificaciones-conteo" hidden></span>
+</a>
+      <a href="actualizar.html">Actualizar datos</a>
+
+      <details class="nav-mas">
+        <summary>Más</summary>
+        <div class="lista">
+          <a href="uniformes.html">Matriz Uniformes</a>
+          <a href="consumo_uniformes.html">Consumo Uniformes</a>
+          <a href="actualizar_uniformes.html">Actualizar Uniformes</a>
+        </div>
+      </details>
+    </nav>
+  </header>
+
+  <main>
+    <div id="cargando" class="card cargando" role="status">
+      <div class="spinner" aria-hidden="true"></div>
+      Cargando datos…
     </div>
 
-  </div>
-</main>
+    <div id="app" class="oculto">
+      <section class="card filtros" aria-label="Filtros y acciones de la matriz">
+        <div class="f-group">
+          <label for="f-gerencia">Gerencia</label>
+          <div class="combo" id="c-gerencia">
+            <input type="text" id="f-gerencia" spellcheck="false"
+                   placeholder="Todas las gerencias">
+            <button type="button" class="combo-btn" tabindex="-1"
+                    aria-label="Abrir lista de gerencias">▼</button>
+            <div class="combo-list oculto" role="listbox"></div>
+          </div>
+        </div>
 
-<!-- panel lateral -->
-<aside class="drawer" id="drawer">
-  <button class="cerrar" id="b-cerrar" title="Cerrar">✕</button>
-  <div class="drawer-h">
-    <h2 id="d-titulo"></h2>
-    <p id="d-sub"></p>
-  </div>
-  <div class="drawer-b" id="d-cuerpo"></div>
-</aside>
+        <div class="f-group">
+          <label for="f-seccion">Sección</label>
+          <div class="combo" id="c-seccion">
+            <input type="text" id="f-seccion" spellcheck="false"
+                   placeholder="Todas las secciones">
+            <button type="button" class="combo-btn" tabindex="-1"
+                    aria-label="Abrir lista de secciones">▼</button>
+            <div class="combo-list oculto" role="listbox"></div>
+          </div>
+        </div>
 
-<script src="js/vendor/xlsx.full.min.js"></script>
-<script src="js/config.js"></script>
-<script src="js/data.js?v=1.0.6"></script>
-<script src="js/combo.js?v=1.1.0"></script>
-<script src="js/exportar.js"></script>
-<script src="js/matriz.js?v=1.0.6"></script>
+        <div class="f-group">
+          <label for="f-ceco">Lugar de trabajo (CECO)</label>
+          <div class="combo" id="c-ceco">
+            <input type="text" id="f-ceco" spellcheck="false"
+                   placeholder="Todos los lugares">
+            <button type="button" class="combo-btn" tabindex="-1"
+                    aria-label="Abrir lista de lugares de trabajo">▼</button>
+            <div class="combo-list oculto" role="listbox"></div>
+          </div>
+        </div>
+
+        <div class="f-group">
+          <label for="f-puesto">Puesto</label>
+          <div class="combo" id="c-puesto">
+            <input type="text" id="f-puesto" spellcheck="false"
+                   placeholder="Todos los puestos">
+            <button type="button" class="combo-btn" tabindex="-1"
+                    aria-label="Abrir lista de puestos">▼</button>
+            <div class="combo-list oculto" role="listbox"></div>
+          </div>
+        </div>
+
+        <div class="matriz-acciones">
+          <button id="b-exportar" type="button">Exportar matriz</button>
+          <button id="b-limpiar" type="button">Limpiar filtros</button>
+          <button id="btn-fullscreen" type="button">Pantalla completa</button>
+        </div>
+      </section>
+
+      <div class="tabla-wrap">
+        <table class="matriz" id="matriz" aria-label="Matriz de EPPs por puesto de trabajo">
+          <colgroup id="matriz-colgroup"></colgroup>
+          <thead id="matriz-head"></thead>
+          <tbody id="matriz-body"></tbody>
+        </table>
+      </div>
+
+      <div class="pie">
+        <div class="matriz-resumen">
+          <span id="matriz-periodo"></span>
+          <span id="contador"></span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <aside class="drawer" id="drawer">
+    <button class="cerrar" id="b-cerrar" type="button" aria-label="Cerrar detalle">✕</button>
+    <div class="drawer-h">
+      <h2 id="d-titulo"></h2>
+      <p id="d-sub"></p>
+    </div>
+    <div class="drawer-b" id="d-cuerpo"></div>
+  </aside>
+
+  <script src="js/vendor/xlsx.full.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/notificaciones-nav.js?v=1"></script>
+  <script src="js/data.js?v=1.0.6"></script>
+  <script src="js/combo.js?v=1.1.0"></script>
+  <script src="js/exportar.js"></script>
+  <script src="js/matriz.js?v=1.0.7"></script>
 </body>
 </html>

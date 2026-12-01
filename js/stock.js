@@ -249,7 +249,11 @@
     pintarCarrito();
     pintarSolicitudes();
   }
+ pintarContadorNotificaciones();
 
+    if ($('notificaciones').open) {
+      pintarListaNotificaciones();
+    }
   function pintarSolicitudes() {
     const cont = $('solicitudes');
     if (!SOLICITUDES.length) {
@@ -281,7 +285,124 @@
     const p = String(iso).slice(0, 10).split('-');
     return p[2] + '/' + p[1] + '/' + p[0];
   }
+  /* ---------------- notificaciones de stock ---------------- */
+  function alertasStock() {
+    return FILAS.filter(function (x) {
+      return x.corte && x.min > 0 && x.stock <= x.min;
+    }).sort(function (a, b) {
+      const prioridad = x => x.stock <= 0 ? 0 : x.stock < x.min ? 1 : 2;
+      return prioridad(a) - prioridad(b) ||
+        (b.min - b.stock) - (a.min - a.stock) ||
+        a.d.localeCompare(b.d, 'es');
+    });
+  }
 
+  function pintarContadorNotificaciones() {
+  const materialesEnCarrito = new Set(
+    CARRITO.map(linea => String(linea.m))
+  );
+
+  const materialesPendientes = new Set(
+    alertasStock()
+      .map(fila => String(fila.m))
+      .filter(material => !materialesEnCarrito.has(material))
+  );
+
+  const total = materialesPendientes.size;
+  const contador = $('notificaciones-n');
+  const boton = $('b-notificaciones');
+
+  contador.textContent = total;
+  contador.hidden = total === 0;
+  boton.disabled = false;
+  boton.setAttribute(
+    'aria-label',
+    total === 1
+      ? 'Notificaciones de stock: 1 EPP pendiente'
+      : 'Notificaciones de stock: ' + total + ' EPPs pendientes'
+  );
+}
+
+  function pintarListaNotificaciones() {
+    const alertas = alertasStock();
+    const lista = $('notificaciones-lista');
+
+    if (!alertas.length) {
+      lista.innerHTML = '<p>No hay EPPs en el mínimo o por debajo en el corte disponible.</p>';
+      return;
+    }
+
+    lista.innerHTML = alertas.map(function (x) {
+      const linea = CARRITO.find(i => i.m === x.m);
+      const estado = x.stock <= 0 ? 'Sin stock' :
+        x.stock < x.min ? 'Bajo mínimo' : 'En el mínimo';
+      const sugerida = Math.ceil(pedirDe(x));
+      const cantidad = linea ? linea.cantidad : sugerida > 0 ? sugerida : '';
+      const unidad = x.u ? ' ' + esc(x.u) : '';
+
+      return '<form class="alerta-stock" data-material="' + esc(x.m) + '">' +
+        '<h3>' + esc(x.d) + '</h3>' +
+        '<p>' + esc(x.m) + ' · <span class="alerta-urgencia">' + estado + '</span></p>' +
+        '<p>Stock: <strong>' + nf.format(x.stock) + unidad + '</strong>' +
+        ' · Mínimo: ' + nf.format(x.min) + unidad +
+        ' · En tránsito: ' + nf.format(x.transito) + unidad + '</p>' +
+        '<p>Faltan para el mínimo: ' + nf.format(Math.max(0, x.min - x.stock)) + unidad + '</p>' +
+        '<div class="alerta-stock-acciones">' +
+        '<label>Cantidad <input name="cantidad" type="number" inputmode="numeric"' +
+        ' min="1" step="1" required value="' + esc(cantidad) + '"></label>' +
+        '<button class="btn-sec" type="submit">' +
+        (linea ? 'Actualizar cantidad' : 'Agregar al carrito') + '</button>' +
+        '</div></form>';
+    }).join('');
+  }
+
+  function abrirNotificaciones() {
+    const panel = $('notificaciones');
+    if (panel.open || $('b-notificaciones').disabled) return;
+    $('notificaciones-estado').textContent = '';
+    pintarListaNotificaciones();
+    panel.showModal();
+  }
+
+  $('b-notificaciones').addEventListener('click', abrirNotificaciones);
+
+  $('b-carrito-desde-notificaciones').addEventListener('click', function () {
+    $('notificaciones').close();
+    abrirCarrito(true);
+  });
+
+  $('notificaciones-lista').addEventListener('submit', function (evento) {
+    evento.preventDefault();
+
+    const formulario = evento.target;
+    const material = formulario.dataset.material;
+    const cantidad = formulario.elements.cantidad.valueAsNumber;
+    const x = alertasStock().find(fila => String(fila.m) === material);
+    const mensaje = $('notificaciones-estado');
+
+    if (!x || !Number.isSafeInteger(cantidad) || cantidad < 1) return;
+
+    const linea = {
+      m: x.m, d: x.d, u: x.u, cu: x.cu, cantidad: cantidad, stock: x.stock
+    };
+    const existe = CARRITO.some(i => i.m === x.m);
+    const siguiente = existe
+      ? CARRITO.map(i => i.m === x.m ? linea : i)
+      : CARRITO.concat(linea);
+
+    try {
+      guardarLS(LS_CART, siguiente);
+    } catch (e) {
+      mensaje.textContent = 'No se pudo guardar el carrito en este navegador.';
+      return;
+    }
+
+    CARRITO = siguiente;
+    pintarCarrito();
+    formulario.querySelector('button[type="submit"]').textContent = 'Actualizar cantidad';
+    mensaje.textContent = x.d + ' · En carrito: ' + nf.format(cantidad) +
+      (x.u ? ' ' + x.u : '');
+  });
   /* ---------------- carrito ---------------- */
   function pintarCarrito() {
     $('cart-n').textContent = CARRITO.length;
@@ -302,6 +423,7 @@
     }
     const total = CARRITO.reduce(function (t, i) { return t + i.cantidad * i.cu; }, 0);
     $('cart-total').textContent = 'S/ ' + soles.format(total);
+    pintarContadorNotificaciones();
   }
 
   function agregar(material) {
@@ -846,6 +968,9 @@
       await cargar();
       $('app').classList.remove('oculto');
       $('cargando').classList.add('oculto');
+            if (window.location.hash === '#alertas-stock') {
+        abrirNotificaciones();
+      }
     } catch (e) {
       $('cargando').innerHTML = '<div class="vacio">Error al cargar: ' + esc(e.message) + '</div>';
     }

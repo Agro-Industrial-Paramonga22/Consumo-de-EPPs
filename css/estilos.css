@@ -1034,3 +1034,192 @@ body:has(.tabla-wrap.fullscreen) .drawer {
   border-radius: 8px; padding: 6px; min-width: 200px; z-index: 60; box-shadow: 0 12px 30px rgba(0,0,0,.4); }
 .nav-mas .lista a { display: block; padding: 7px 10px; border-radius: 6px; white-space: nowrap; }
 .nav-mas .lista a:hover { background: #334155; }
+/* Encabezado común del sistema */
+.topbar {
+  background: #17252c;
+  padding: 0 24px;
+  gap: 0 24px;
+}
+
+.brand h1 {
+  margin: 0;
+  padding: 14px 0;
+}
+
+.brand:has(p) {
+  padding-block: 8px;
+}
+
+.brand:has(p) h1 {
+  padding: 0;
+  margin-bottom: 3px;
+}
+
+.topbar nav {
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0 6px;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.topbar nav > a,
+.nav-mas > summary {
+  display: block;
+  padding: 16px 10px 13px;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: #cbd5e1;
+}
+
+.topbar nav > a.activo {
+  border-bottom-color: #58b6a3;
+  background: transparent;
+  color: #fff;
+}
+
+.nav-mas .lista {
+  top: 100%;
+  z-index: 30;
+}
+
+.pagina-matriz main {
+  padding: 12px 24px 16px;
+}
+
+.pagina-matriz .filtros {
+  gap: 10px 12px;
+  margin-bottom: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pagina-matriz .filtros .f-group {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.pagina-matriz .filtros .f-group > label {
+  color: #516476;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.pagina-matriz .filtros .combo input[type="text"] {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+}
+
+.pagina-matriz .filtros .combo input::placeholder {
+  color: #516476;
+}
+
+.pagina-matriz .matriz-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.pagina-matriz .matriz-acciones button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #31485b;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pagina-matriz .matriz-acciones #b-exportar {
+  color: #18574e;
+  font-weight: 650;
+}
+
+.pagina-matriz .matriz-acciones button:hover {
+  background: #edf3f5;
+}
+
+.pagina-matriz .tabla-wrap:not(.fullscreen) {
+  max-height: max(260px, calc(100dvh - 170px));
+}
+
+.pagina-matriz .pie {
+  gap: 8px 16px;
+  padding: 8px 0;
+}
+
+.pagina-matriz .matriz-resumen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: #425b70;
+}
+
+.topbar,
+.pagina-matriz main {
+  padding-inline: 12px;
+}
+
+.topbar nav > a,
+.nav-mas > summary {
+  padding: 8px 6px;
+}
+
+  .pagina-matriz .filtros .f-group {
+    max-width: none;
+  }
+
+  .pagina-matriz .matriz-acciones {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .pagina-matriz .tabla-wrap:not(.fullscreen) {
+    max-height: max(260px, calc(100dvh - 300px));
+  }
+/* Campana de stock del encabezado común */
+.topbar nav .nav-notificaciones {
+  box-sizing: border-box;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.topbar nav .nav-notificaciones:hover {
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+}
+
+.notificaciones-conteo {
+  position: absolute;
+  top: 0;
+  right: 0;
+  box-sizing: border-box;
+  min-width: 18px;
+  padding: 2px 4px;
+  border: 1px solid #17252c;
+  border-radius: 999px;
+  background: #c62828;
+  color: #fff;
+  font: 700 10px/12px system-ui, sans-serif;
+  text-align: center;
+}

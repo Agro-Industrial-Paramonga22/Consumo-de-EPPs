@@ -91,13 +91,151 @@
   .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 26px; background: #0f172a; color: #fff;
     padding: 11px 18px; border-radius: 999px; font-size: 13px; z-index: 200; box-shadow: 0 12px 30px rgba(0,0,0,.3); }
   .oculto { display: none !important; }
+  .nav-notificaciones {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.nav-notificaciones:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+
+#notificaciones-n {
+  position: absolute;
+  top: 0;
+  right: 0;
+  box-sizing: border-box;
+  min-width: 18px;
+  padding: 2px 4px;
+  border: 1px solid #17252c;
+  border-radius: 999px;
+  background: #c62828;
+  color: #fff;
+  font: 700 10px/12px system-ui, sans-serif;
+  text-align: center;
+}
+
+.notificaciones {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(100%, 520px);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  background: #fff;
+  color: #17252c;
+}
+
+.notificaciones[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.notificaciones::backdrop {
+  background: rgba(15, 23, 42, .45);
+}
+
+.notificaciones-cabecera,
+.notificaciones-pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.notificaciones-cabecera {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.notificaciones-pie {
+  border-top: 1px solid #e2e8f0;
+}
+
+.notificaciones-cabecera h2,
+#notificaciones-estado {
+  margin: 0;
+}
+
+.notificaciones-cabecera h2 {
+  font-size: 17px;
+}
+
+#notificaciones-estado {
+  flex: 1 1 180px;
+}
+
+.notificaciones-lista {
+  overflow: auto;
+  padding: 0 16px;
+}
+
+.alerta-stock {
+  margin: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.alerta-stock h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.alerta-stock p {
+  margin: 4px 0;
+  color: #526475;
+  font-size: 12px;
+}
+
+.alerta-stock .alerta-urgencia {
+  color: #a33a23;
+  font-weight: 650;
+}
+
+.alerta-stock-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.alerta-stock-acciones label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.alerta-stock-acciones input {
+  box-sizing: border-box;
+  width: 80px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
 </style>
 </head>
 <body>
 
 <header class="topbar">
   <div class="brand">
-    <div class="logo">EPP</div>
     <div>
       <h1>Control de Stock</h1>
       <p id="sub">Cargando…</p>
@@ -108,6 +246,17 @@
     <a href="consumo.html">Consumo por persona</a>
     <a href="epps.html">Catálogo EPPs</a>
     <a href="stock.html" class="activo">Stock</a>
+    <button id="b-notificaciones" class="nav-notificaciones" type="button"
+        aria-label="Notificaciones de stock"
+        aria-haspopup="dialog" aria-controls="notificaciones" disabled>
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none"
+       stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+       stroke-linejoin="round" aria-hidden="true">
+    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+    <path d="M10 21h4"/>
+  </svg>
+  <span id="notificaciones-n" class="notificaciones-conteo" hidden></span>
+</button>
     <a href="actualizar.html">Actualizar datos</a>
     <details class="nav-mas">
       <summary>Más</summary>
@@ -193,7 +342,24 @@
 
   </div>
 </main>
+<dialog id="notificaciones" class="notificaciones"
+        aria-labelledby="notificaciones-titulo">
+  <header class="notificaciones-cabecera">
+    <h2 id="notificaciones-titulo">Alertas de stock</h2>
+    <form method="dialog">
+      <button class="btn-sec" type="submit">Cerrar</button>
+    </form>
+  </header>
 
+  <div id="notificaciones-lista" class="notificaciones-lista"></div>
+
+  <footer class="notificaciones-pie">
+    <p id="notificaciones-estado" role="status"></p>
+    <button id="b-carrito-desde-notificaciones" class="btn-sec" type="button">
+      Ver carrito
+    </button>
+  </footer>
+</dialog>
 <aside class="drawer carrito" id="carrito">
   <div class="cart-h">
     <h2>Carrito</h2>
@@ -223,6 +389,7 @@
 
 <script src="js/vendor/xlsx.full.min.js"></script>
 <script src="js/config.js"></script>
-<script src="js/stock.js?v=3.0.0"></script>
+<script src="js/notificaciones-nav.js?v=1"></script>
+<script src="js/stock.js?v=3.0.1"></script>
 </body>
 </html>
