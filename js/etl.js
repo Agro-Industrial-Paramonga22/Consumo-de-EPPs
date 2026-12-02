@@ -330,7 +330,7 @@ window.ETL = (function () {
           material: mat, descripcion: c.descripcion, familia: familiaDe(c.descripcion),
           unidad: c.unidad, factor: c.factor, solo_soldadura: SOLDADURA_EPP.has(mat)
         });
-        out.precios.push({ material: mat, precio: c.precio, vigente_desde: '2026-01-01' });
+        out.precios.push({ material: mat, precio: c.precio });
       });
     }
 
@@ -429,22 +429,10 @@ window.ETL = (function () {
         });
       });
 
-      const consumoAgrupado = new Map();
-      out.consumo.forEach(function(c) {
-        const llave = c.dni ? (c.fecha + '|' + c.material + '|' + c.dni) : ('SIN_DNI_' + Math.random());
-        if (consumoAgrupado.has(llave)) {
-          const existente = consumoAgrupado.get(llave);
-          existente.cantidad = Math.round((existente.cantidad + c.cantidad) * 100) / 100;
-        } else {
-          consumoAgrupado.set(llave, { ...c }); 
-        }
-      });
-      out.consumo = Array.from(consumoAgrupado.values());
-
       if (archivos.costos && materialesNuevos.size > 0) {
         materialesNuevos.forEach(epp => {
           out.epp.push(epp);
-          out.precios.push({ material: epp.material, precio: 0, vigente_desde: '2026-01-01' });
+          out.precios.push({ material: epp.material, precio: 0, provisional: true });
         });
       }
     }
@@ -471,22 +459,31 @@ window.ETL = (function () {
     /* ---- STOCK ---- */
     if (archivos.stock) {
       const st = await leer(archivos.stock);
-      const iSm = col(st.headers, [h => h === 'MATERIAL'], 0);
-      const iCe = col(st.headers, [h => h.includes('CENTRO')], 1);
-      const iAl = col(st.headers, [h => h.includes('ALMACEN')], 2);
-      const iLo = col(st.headers, [h => h.includes('LOTE')], 3);
-      const iLi = col(st.headers, [h => h.includes('LIBRE UTILIZACION'), h => h.includes('LIBRE')], 5);
-      const iVa = col(st.headers, [h => h.includes('VALOR LIBRE'), h => h.includes('VALOR')], 9);
+      const iSm = requerida('Material (Stock)', col(st.headers, [h => h === 'MATERIAL']), errores);
+      const iCe = col(st.headers, [h => h === 'CENTRO']);
+      const iAl = col(st.headers, [h => h === 'ALMACEN']);
+      const iLo = col(st.headers, [h => h === 'LOTE']);
+      const iLi = requerida('Libre utilización (Stock)',
+        col(st.headers, [h => h === 'LIBRE' || h.startsWith('LIBRE UTILIZACION')]), errores);
+      const iVa = col(st.headers, [h => h.includes('VALOR LIBRE')]);
+      const iUni = col(st.headers, [h => h.startsWith('UNIDAD')]);
+      if (errores.length) return { errores };
       
       out.stock = [];
-      st.rows.forEach(r => {
+      st.rows.forEach((r, i) => {
         const mat = texto(r[iSm]);
         if (!mat) return;
+        const libre = texto(r[iLi]) === '' ? NaN : Number(texto(r[iLi]).replace(',', '.'));
+        if (!Number.isFinite(libre)) {
+          errores.push('Cantidad de stock inválida en la fila ' + (i + 2) + '.');
+          return;
+        }
         out.stock.push({
           material: mat, centro: texto(r[iCe]), almacen: texto(r[iAl]), lote: texto(r[iLo]),
-          libre: numero(iLi >= 0 ? r[iLi] : 0), valor: numero(iVa >= 0 ? r[iVa] : 0)
+          unidad: texto(r[iUni]), libre: libre, valor: numero(r[iVa])
         });
       });
+      if (errores.length) return { errores };
     }
 
     return {

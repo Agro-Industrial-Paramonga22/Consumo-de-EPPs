@@ -35,72 +35,31 @@
 
   function errores(lista) {
     $('problemas').style.display = 'block';
-    $('lista-errores').innerHTML = lista.map(e => '<li>' + e + '</li>').join('');
+    $('lista-errores').replaceChildren(...lista.map(e => {
+      const item = document.createElement('li');
+      item.textContent = e;
+      return item;
+    }));
     $('resultado').style.display = 'none';
     $('estado').textContent = '';
     $('b-subir').disabled = false;
   }
 
   function fmt(n) { return new Intl.NumberFormat('es-PE').format(n); }
-  function soles(n) { return 'S/ ' + new Intl.NumberFormat('es-PE', { minimumFractionDigits: 2 }).format(n || 0); }
 
-  async function subirEnLotes(payloadCompleto) {
-    const TAMANO_LOTE = 2000; 
-    
-    const payloadEstructura = { ...payloadCompleto };
-    delete payloadEstructura.consumo;
-    
-    const tieneEstructura = Object.keys(payloadEstructura).some(k => payloadEstructura[k] && payloadEstructura[k].length > 0);
-    
-    if (tieneEstructura) {
-      $('estado').textContent = 'Subiendo datos maestros y catálogos...';
-      const resp = await fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/cargar_todo', {
-        method: 'POST',
-        headers: {
-          apikey: CFG.SUPABASE_KEY,
-          Authorization: 'Bearer ' + CFG.SUPABASE_KEY,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ p: payloadEstructura, p_clave: CFG.CLAVE_CARGA })
-      });
-      if (!resp.ok) {
-        const txt = await resp.text();
-        throw new Error('Error en estructura base: ' + txt);
-      }
-    }
-
-    if (payloadCompleto.consumo && payloadCompleto.consumo.length > 0) {
-      const totalFilas = payloadCompleto.consumo.length;
-      let subidas = 0;
-
-      for (let i = 0; i < totalFilas; i += TAMANO_LOTE) {
-        const lote = payloadCompleto.consumo.slice(i, i + TAMANO_LOTE);
-        $('estado').textContent = `Subiendo consumo: ${fmt(subidas)} / ${fmt(totalFilas)} filas...`;
-        
-        const resp = await fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/cargar_todo', {
-          method: 'POST',
-          headers: {
-            apikey: CFG.SUPABASE_KEY,
-            Authorization: 'Bearer ' + CFG.SUPABASE_KEY,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ p: { consumo: lote }, p_clave: CFG.CLAVE_CARGA })
-        });
-
-        if (!resp.ok) {
-          const txt = await resp.text();
-          throw new Error(`Error en el lote ${i / TAMANO_LOTE + 1}: ` + txt);
-        }
-        subidas += lote.length;
-      }
-    }
-    
-    return {
-      personas: payloadCompleto.personas ? payloadCompleto.personas.length : 0,
-      plazas: payloadCompleto.plazas ? payloadCompleto.plazas.length : 0,
-      epps: payloadCompleto.epp ? payloadCompleto.epp.length : 0,
-      consumo: payloadCompleto.consumo ? payloadCompleto.consumo.length : 0
-    };
+  async function subirIncremental(payload) {
+    $('estado').textContent = 'Guardando la actualización?';
+    const resp = await fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/cargar_incremental', {
+      method: 'POST',
+      headers: {
+        apikey: CFG.SUPABASE_KEY,
+        Authorization: 'Bearer ' + CFG.SUPABASE_KEY,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ p: payload, p_clave: CFG.CLAVE_CARGA })
+    });
+    if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).message || 'Error al guardar.');
+    return resp.json();
   }
 
   $('b-subir').addEventListener('click', async function () {
@@ -121,62 +80,36 @@
 
       if (r.errores.length) { errores(r.errores); return; }
 
-      const res = await subirEnLotes(r.payload);
-      
-            // --- RECONCILIACIÓN AUTOMÁTICA SILENCIOSA ---
-      let mensajeReconciliacion = '';
-       if (archivo('f-mae') || archivo('f-servicios')) {
-        $('estado').textContent = 'Actualizando y vinculando DNIs automáticamente...';
-        try {
-          // Capturamos el número que devuelve data.js
-          const cantidadIdentificados = await Datos.reconciliarDnis();
-          
-          if (cantidadIdentificados > 0) {
-            mensajeReconciliacion = `<tr><td colspan="2" style="padding-top:10px; font-weight:bold; color:#059669;">✨ Se identificaron y vincularon <b>${cantidadIdentificados}</b> consumos nuevos al MAE.</td></tr>`;
-          } else {
-            mensajeReconciliacion = '<tr><td colspan="2" style="padding-top:10px; font-weight:bold; color:#059669;">✨ MAE procesado. No había DNIs pendientes por vincular.</td></tr>';
-          }
-        } catch (e) {
-          console.warn('No se pudo reconciliar automáticamente:', e);
-          mensajeReconciliacion = '<tr><td colspan="2" style="color:#b91c1c;">No se pudo reconciliar DNIs automáticamente. Intenta de nuevo.</td></tr>';
-        }
+      if (r.payload.consumo && $('corregir-consumo').checked) {
+        if (!confirm('Se reemplazarán los totales de los grupos incluidos en el Excel. '
+          + 'Confirma que el archivo contiene todas las líneas de esos grupos.')) return;
+        r.payload.corregir_consumo = true;
       }
-      
+      if (r.payload.stock) {
+        r.payload.fecha_corte_stock = $('fecha-corte-stock').value || null;
+        r.payload.stock_completo = $('stock-completo').checked;
+      }
+      const res = await subirIncremental(r.payload);
       let htmlResumen = '<table class="resumen-tabla">';
-      
-      if (res.consumo > 0) {
-        htmlResumen += fila('Personas', fmt(res.personas));
-        htmlResumen += fila('Plazas', fmt(res.plazas));
-        htmlResumen += fila('Consumo', fmt(res.consumo) + ' líneas');
+      if (r.payload.personas) {
+        htmlResumen += fila('Personas procesadas', fmt(res.personas));
+        htmlResumen += fila('Plazas nuevas', fmt(res.plazas));
       }
-      if (res.epps > 0) {
-        htmlResumen += fila('EPPs en Catálogo', fmt(res.epps));
+      if (r.payload.precios) {
+        htmlResumen += fila('EPPs nuevos', fmt(res.epps));
+        htmlResumen += fila('Precios con nueva vigencia', fmt(res.precios));
       }
-
-      if (mensajeReconciliacion) {
-        htmlResumen += mensajeReconciliacion;
+      if (r.payload.consumo) {
+        htmlResumen += fila(r.payload.corregir_consumo ? 'Grupos de consumo guardados' : 'Grupos de consumo nuevos', fmt(res.consumo));
+        htmlResumen += fila('Filas omitidas por fecha o material descartado', fmt(res.consumo_omitido));
+        if (res.corte_consumo_anterior) htmlResumen += fila('Fecha ya registrada', res.corte_consumo_anterior);
       }
-
-      if (archivo('f-consumo')) {
-        const okCount = r.resumen.ok || 0;
-        const huerfanoCount = r.resumen.huerfano || 0;
-        const sinDniCount = r.resumen.sin_dni || 0;
-        
-        htmlResumen += '<tr><td colspan="2" style="padding-top:10px; font-weight:bold; color:#1e293b;">Identificación de Consumos (del archivo actual)</td></tr>';
-        htmlResumen += fila('✅ Con DNI válido', fmt(okCount));
-        if (huerfanoCount > 0) {
-          htmlResumen += fila('⚠️ DNI no encontrado en MAE', fmt(huerfanoCount));
-        }
-        if (sinDniCount > 0) {
-          htmlResumen += fila('❓ Sin DNI / No legible', fmt(sinDniCount));
-        }
+      if (res.stock) {
+        htmlResumen += fila('Filas de stock procesadas', fmt(res.stock.filas));
+        htmlResumen += fila('Filas de stock excluidas', fmt(res.stock.omitidas));
+        htmlResumen += fila('Filas de stock conservadas del corte anterior', fmt(res.stock.conservadas));
       }
 
-      if (archivo('f-consumo') && !archivo('f-costos')) {
-         htmlResumen += '<tr><td colspan="2" style="padding-top:10px; font-weight:bold; color:#1e293b;">EPPs Pendientes de Precio</td></tr>';
-         htmlResumen += '<tr><td colspan="2" style="font-size:12px; color:#b91c1c;">No se subieron costos. Los EPPs nuevos se crearon con precio 0. Ve al Catálogo para actualizarlos.</td></tr>';
-      }
-      
       htmlResumen += '</table><p style="margin:14px 0 0;font-size:13px"><a href="index.html">Ver la matriz →</a></p>';
 
       $('resumen').innerHTML = htmlResumen;

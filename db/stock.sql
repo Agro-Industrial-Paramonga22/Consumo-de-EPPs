@@ -21,6 +21,7 @@ create table if not exists stock_corte (
     primary key (fecha_corte, material, centro, almacen, lote)
 );
 create index if not exists ix_stock_corte_mat on stock_corte (material, fecha_corte desc);
+alter table stock_corte add column if not exists observado_en date;
 
 create table if not exists stock_minimo (
     material       text primary key references epp(material) on delete cascade,
@@ -197,17 +198,24 @@ select si.solicitud_id, si.material, si.cantidad, si.stock_al_pedir, si.precio,
        coalesce(st.stock, 0)    as stock_actual,
        coalesce(cp.cantidad, 0) as consumo_periodo,
        round(coalesce(st.stock, 0) - si.stock_al_pedir + coalesce(cp.cantidad, 0) - si.cantidad, 2) as diferencia,
-       round(si.stock_al_pedir - coalesce(cp.cantidad, 0) + si.cantidad, 2) as stock_esperado
+       round(si.stock_al_pedir - coalesce(cp.cantidad, 0) + si.cantidad, 2) as stock_esperado,
+       corte.f as fecha_stock,
+       (corte.f > coalesce(s.corte_fecha, s.fecha_creacion)
+          and coalesce(st.observado_en, corte.f) = corte.f) as cotejable
 from solicitud_item si
 join solicitud s on s.id = si.solicitud_id
+cross join lateral (select max(fecha_corte) as f from stock_corte) corte
 left join lateral (
-    select sum(libre) as stock from stock_corte
+    select sum(libre) as stock, min(coalesce(observado_en, fecha_corte)) as observado_en
+    from stock_corte
     where material = si.material
-      and fecha_corte = (select max(fecha_corte) from stock_corte)
+      and fecha_corte = corte.f
 ) st on true
 left join lateral (
     select sum(cantidad) as cantidad from consumo
-    where material = si.material and fecha >= s.fecha_creacion
+    where material = si.material
+      and fecha > coalesce(s.corte_fecha, s.fecha_creacion)
+      and fecha <= corte.f
 ) cp on true;
 
 -- Materiales del último corte que no están en el catálogo
@@ -259,16 +267,20 @@ language plpgsql security definer set search_path = public
 as $$
 declare
     v_fecha date;
+    v_previo date;
+    v_completo boolean := coalesce((p->>'corte_completo')::boolean, false);
     v_item  jsonb;
     v_rows  int := 0;
     v_omitidas int := 0;
+    v_conservadas int := 0;
 begin
     if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
         raise exception 'Clave de carga inválida';
     end if;
 
     perform pg_advisory_xact_lock(8412, 1010);
-    v_fecha := coalesce(nullif(p->>'fecha_corte','')::date, current_date);
+    v_fecha := coalesce(nullif(p->>'fecha_corte','')::date, (now() at time zone 'America/Lima')::date);
+    select max(fecha_corte) into v_previo from stock_corte where fecha_corte < v_fecha;
 
     for v_item in select * from jsonb_array_elements(coalesce(p->'stock', '[]'::jsonb)) loop
         if exists (select 1 from stock_exclusion where material = trim(v_item->>'material'))
@@ -276,20 +288,35 @@ begin
             v_omitidas := v_omitidas + 1;
             continue;
         end if;
-        if v_rows = 0 then
+        if v_rows = 0 and v_completo then
             delete from stock_corte where fecha_corte = v_fecha;
+        elsif v_rows = 0 and not exists (select 1 from stock_corte where fecha_corte = v_fecha) then
+            insert into stock_corte (fecha_corte, material, centro, almacen, lote, unidad, libre, valor, observado_en)
+            select v_fecha, s.material, s.centro, s.almacen, s.lote, s.unidad, s.libre, s.valor,
+                   coalesce(s.observado_en, s.fecha_corte)
+            from stock_corte s
+            where s.fecha_corte = v_previo
+              and not exists (select 1 from stock_exclusion x where x.material = s.material)
+              and not exists (select 1 from epp_descartado d where d.material = s.material);
         end if;
-        insert into stock_corte (fecha_corte, material, centro, almacen, lote, unidad, libre, valor)
+        insert into stock_corte (fecha_corte, material, centro, almacen, lote, unidad, libre, valor, observado_en)
         values (v_fecha, trim(v_item->>'material'),
                 coalesce(v_item->>'centro',''), coalesce(v_item->>'almacen',''),
                 coalesce(v_item->>'lote',''), v_item->>'unidad',
-                coalesce((v_item->>'libre')::numeric,0), coalesce((v_item->>'valor')::numeric,0))
+                coalesce((v_item->>'libre')::numeric,0), coalesce((v_item->>'valor')::numeric,0), v_fecha)
         on conflict (fecha_corte, material, centro, almacen, lote)
-        do update set libre = excluded.libre, valor = excluded.valor, unidad = excluded.unidad;
+        do update set libre = excluded.libre, valor = excluded.valor,
+                      unidad = coalesce(nullif(excluded.unidad, ''), stock_corte.unidad),
+                      observado_en = excluded.observado_en;
         v_rows := v_rows + 1;
     end loop;
 
-    return jsonb_build_object('fecha_corte', v_fecha, 'filas', v_rows, 'omitidas', v_omitidas);
+    if v_rows > 0 then
+        select count(*) into v_conservadas from stock_corte
+        where fecha_corte = v_fecha and observado_en < v_fecha;
+    end if;
+    return jsonb_build_object('fecha_corte', v_fecha, 'filas', v_rows,
+                              'omitidas', v_omitidas, 'conservadas', v_conservadas);
 end $$;
 
 create or replace function public.excluir_material_stock(p_material text, p_clave text)

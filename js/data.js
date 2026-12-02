@@ -242,16 +242,10 @@ window.Datos = (function () {
     },
 
     actualizarPrecio: async function (material, nuevo_precio) {
-      const url = CFG.SUPABASE_URL + '/rest/v1/precios?material=eq.' + material;
-      const headers = {
-        'apikey': CFG.SUPABASE_KEY,
-        'Authorization': 'Bearer ' + CFG.SUPABASE_KEY,
-        'Content-Type': 'application/json'
-      };
-      const r = await fetch(url, {
-        method: 'PATCH', headers: headers, body: JSON.stringify({ precio: nuevo_precio })
+      await rpc('cargar_incremental', {
+        p: { precios: [{ material, precio: nuevo_precio, fuente: 'MANUAL' }] },
+        p_clave: CFG.CLAVE_CARGA
       });
-      if (!r.ok) throw new Error('Error al actualizar precio: ' + (await r.text()));
       cache.delete('columnas');
       cache.delete('matriz');
       return true;

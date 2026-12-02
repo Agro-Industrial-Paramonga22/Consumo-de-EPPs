@@ -48,7 +48,7 @@
     <section class="card">
     <h2 style="margin:0 0 6px;font-size:16px">Subir los Excel</h2>
     <p style="margin:0 0 16px;color:#64748b;font-size:13px">
-      Puedes subir solo los archivos que necesites actualizar. Si solo subes Costos, se actualizarán los precios sin borrar tus datos de consumo o personas. Si subes Consumo, también debes subir el MAE y los Costos para que todo cuadre.
+      Sube solo los archivos que quieras actualizar. Consumo incorpora fechas posteriores al último día registrado. Costos registra precios vigentes desde hoy.
     </p>
 
     <div class="subir">
@@ -57,13 +57,17 @@
         <input type="file" id="f-consumo" accept=".xlsx,.xls">
         <span class="ok" id="ok-consumo"></span>
       </label>
+      <label>
+        <input type="checkbox" id="corregir-consumo">
+        Corregir fechas registradas. Incluye todas las líneas del día, material, unidad y persona o referencia que quieras corregir.
+      </label>
       <label class="fila">
         <span class="nom">Maestro de personas (MAE)</span>
         <input type="file" id="f-mae" accept=".xlsx,.xls">
         <span class="ok" id="ok-mae"></span>
       </label>
       <label class="fila">
-        <span class="nom">Costos actualizados <b style="color: #dc2626;">*</b></span>
+        <span class="nom">Costos actualizados</span>
         <input type="file" id="f-costos" accept=".xlsx,.xls">
         <span class="ok" id="ok-costos"></span>
       </label>
@@ -77,6 +81,10 @@
         <input type="file" id="f-stock" accept=".xlsx,.xls">
         <span class="ok" id="ok-stock"></span>
       </label>
+      <div>
+        <label>Fecha de corte de Stock <input type="date" id="fecha-corte-stock"></label>
+        <label><input type="checkbox" id="stock-completo"> Corte completo de Stock (materiales ausentes quedan en cero)</label>
+      </div>
     </div>
 
     <div style="display:flex;gap:10px;align-items:center;margin-top:18px">
@@ -101,7 +109,7 @@
 <script src="js/config.js"></script>
 <script src="js/notificaciones-nav.js?v=1"></script>
 <script src="js/data.js?v=1.0.6"></script> 
-<script src="js/etl.js"></script>
-<script src="js/actualizar.js"></script>
+<script src="js/etl.js?v=1.1.1"></script>
+<script src="js/actualizar.js?v=1.1.1"></script>
 </body>
 </html>

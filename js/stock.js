@@ -711,7 +711,8 @@
     const filas = s.items.map(function (i) {
       const f = FILAS.find(function (x) { return x.m === i.material; });
       const dif = Number(i.diferencia);
-      const sug = Math.abs(dif) <= 0.01 ? '<span style="color:#15803d">llegó completo</span>'
+      const sug = i.cotejable === false || i.cotejable === null ? 'Sin nuevo corte comparable'
+        : Math.abs(dif) <= 0.01 ? '<span style="color:#15803d">Coincide con lo esperado</span>'
         : (dif < 0 ? '<span style="color:#b91c1c">faltan ' + nf.format(Math.abs(dif)) + '</span>'
                    : '<span style="color:#b45309">+' + nf.format(dif) + ' de más</span>');
       return '<tr><td>' + esc(f ? f.d : i.material) + '</td>'
@@ -727,10 +728,10 @@
       'Creada ' + fechaCL(s.fecha) + ' · entrega ' + (s.entrega ? fechaCL(s.entrega) : '—')
       + ' · ' + s.estado + ' · total S/ ' + soles.format(s.total),
       '<table class="mini-tabla"><thead><tr><th>EPP</th><th>Solicitado</th><th>Stock al pedir</th>'
-      + '<th>Stock hoy</th><th>Consumo desde</th><th>Esperado</th><th>Diferencia</th></tr></thead><tbody>'
+      + '<th>Stock del corte</th><th>Consumo hasta el corte</th><th>Esperado</th><th>Diferencia</th></tr></thead><tbody>'
       + filas + '</tbody></table>'
       + '<p style="font-size:11.5px;color:#64748b;margin-top:10px">Esperado = stock al pedir − consumo del período + solicitado. '
-      + 'Si el consumo no está cargado hasta la fecha, el cálculo va a decir que llegó de más.</p>');
+      + 'La comparación usa el último corte y el consumo registrado hasta esa fecha. Confirma la recepción cuando verifiques la llegada.</p>');
   }
 
   /* ---------------- modal ---------------- */
@@ -911,7 +912,7 @@
       };
 
       const iMat = buscar(['MATERIAL']);
-      const iLib = buscar(['LIBRE UTILIZACION', 'LIBRE']);
+      const iLib = headers.findIndex(h => h === 'LIBRE' || h.startsWith('LIBRE UTILIZACION'));
       const iVal = buscar(['VALOR LIBRE UTIL', 'VALOR LIBRE']);
       const iUni = buscar(['UNIDAD MEDIDA BASE', 'UNIDAD']);
       const iCen = buscar(['CENTRO']);
@@ -925,30 +926,35 @@
         const r = matriz[i];
         const mat = String(r[iMat] == null ? '' : r[iMat]).trim();
         if (!mat) { vacias++; continue; }
-        const n = function (x) { const v = Number(x); return isNaN(v) ? 0 : v; };
+        const libre = r[iLib] == null || String(r[iLib]).trim() === ''
+          ? NaN : Number(String(r[iLib]).trim().replace(',', '.'));
+        if (!Number.isFinite(libre)) throw new Error('Cantidad de stock inválida en la fila ' + (i + 1) + '.');
+        const valor = iVal >= 0 ? Number(r[iVal]) : 0;
         filas.push({
           material: mat,
           centro: iCen >= 0 ? String(r[iCen] == null ? '' : r[iCen]).trim() : '',
           almacen: iAlm >= 0 ? String(r[iAlm] == null ? '' : r[iAlm]).trim() : '',
           lote: iLot >= 0 ? String(r[iLot] == null ? '' : r[iLot]).trim() : '',
           unidad: iUni >= 0 ? String(r[iUni] == null ? '' : r[iUni]).trim() : '',
-          libre: n(r[iLib]),
-          valor: iVal >= 0 ? n(r[iVal]) : 0
+          libre: libre,
+          valor: Number.isFinite(valor) ? valor : 0
         });
       }
       if (!filas.length) throw new Error('El archivo no tiene filas con material.');
 
       msg.textContent = 'Subiendo ' + filas.length + ' filas…';
-      const hoy = new Date();
-      const iso = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-'
-        + String(hoy.getDate()).padStart(2, '0');
-      const res = await rpc('cargar_stock', { p: { fecha_corte: iso, stock: filas }, p_clave: CLAVE });
+      const fecha = $('fecha-corte-stock').value || null;
+      const completo = $('stock-completo').checked;
+      const res = await rpc('cargar_stock', {
+        p: { fecha_corte: fecha, corte_completo: completo, stock: filas }, p_clave: CLAVE
+      });
 
       const omitidas = res.omitidas ? ' · ' + res.omitidas + ' filas excluidas' : '';
+      const conservadas = res.conservadas ? ' · ' + res.conservadas + ' filas conservadas' : '';
       msg.textContent = (res.filas
         ? 'Corte ' + fechaCL(res.fecha_corte) + ' cargado: ' + res.filas + ' filas'
         : 'Sin filas para cargar. Se conservó el corte anterior.')
-        + omitidas + (vacias ? ' · ' + vacias + ' vacías ignoradas' : '');
+        + omitidas + conservadas + (vacias ? ' · ' + vacias + ' vacías ignoradas' : '');
       if (!res.filas) return;
       toast('Corte cargado');
       await cargar();

@@ -305,19 +305,37 @@ from vw_plazas v
 left join vw_matriz_detalle d on d.plaza_id = v.plaza_id
 group by v.plaza_id, v.puesto, v.ceco, v.ceco_desc, v.seccion, v.personas, v.gerencia;
 
+-- Referencia congelada para movimientos anteriores a la primera vigencia conocida.
+create table if not exists precio_consumo_base (
+    material text primary key,
+    precio numeric(12,4) not null check (precio >= 0)
+);
+alter table precio_consumo_base enable row level security;
+drop policy if exists lectura_precio_consumo_base on precio_consumo_base;
+create policy lectura_precio_consumo_base on precio_consumo_base
+    for select to anon, authenticated using (true);
+grant select on precio_consumo_base to anon, authenticated;
+
 -- Consumo real por persona
 create or replace view vw_consumo_persona
 with (security_invoker = true) as
 select co.fecha, co.dni, pe.nombre, pu.nombre as puesto, pe.ceco, cc.descripcion as ceco_desc,
-       s.nombre as seccion, co.material, ep.descripcion, ep.familia,
-       co.cantidad, ep.precio,
-       round(co.cantidad * ep.precio, 2)::numeric(12,2) as valor
+       s.nombre as seccion, co.material, e.descripcion, f.nombre as familia,
+       co.cantidad, coalesce(historico.precio, base.precio, 0)::numeric(12,4) as precio,
+       round(co.cantidad * coalesce(historico.precio, base.precio, 0), 2)::numeric(12,2) as valor
 from consumo co
 join personas pe       on pe.dni = co.dni
 left join puestos pu   on pu.id = pe.puesto_id
 left join centros_costo cc on cc.codigo = coalesce(pe.ceco,'SIN-CECO')
 left join secciones s  on s.id = cc.seccion_id
-join vw_epp_precio ep  on ep.material = co.material;
+join epp e on e.material = co.material
+left join familias f on f.id = e.familia_id
+left join lateral (
+    select pr.precio from precios pr
+    where pr.material = co.material and pr.vigente_desde <= co.fecha
+    order by pr.vigente_desde desc limit 1
+) historico on true
+left join precio_consumo_base base on base.material = co.material;
 
 -- Consumo real agrupado por persona, mes y material (pantalla 2)
 -- Sin security_invoker, igual que la vista que está en producción: la web
@@ -331,7 +349,7 @@ select c.dni,
        to_char(c.fecha::timestamp with time zone, 'YYYY-MM'::text) as mes,
        c.material,
        sum(c.cantidad)                                   as cantidad,
-       sum(coalesce(pr.precio, 0::numeric) * c.cantidad) as valor,
+       sum(coalesce(pr.precio, base.precio, 0::numeric) * c.cantidad) as valor,
        p.ceco                                            as ceco,
        coalesce(g.nombre, 'Sin asignar'::text)           as gerencia
 from consumo c
@@ -342,9 +360,10 @@ left join secciones s       on cc.seccion_id = s.id
 left join gerencias g       on g.id = s.gerencia_id
 left join lateral (
     select precios.precio from precios
-    where precios.material = c.material
+    where precios.material = c.material and precios.vigente_desde <= c.fecha
     order by precios.vigente_desde desc limit 1
 ) pr on true
+left join precio_consumo_base base on base.material = c.material
 where c.dni is not null and c.dni <> ''::bpchar
 group by c.dni, p.nombre, pu.nombre, cc.descripcion, s.nombre,
          (to_char(c.fecha::timestamp with time zone, 'YYYY-MM'::text)),
@@ -357,14 +376,19 @@ select pl.id as plaza_id, pu.nombre as puesto, pl.ceco, cc.descripcion as ceco_d
        count(distinct co.dni) as personas,
        count(co.id)           as lineas,
        count(distinct co.material) as epp_distintos,
-       sum(round(co.cantidad * ep.precio, 2))::numeric(14,2) as valor_total
+       sum(round(co.cantidad * coalesce(historico.precio, base.precio, 0), 2))::numeric(14,2) as valor_total
 from consumo co
 join personas pe      on pe.dni = co.dni
 join plazas pl        on pl.puesto_id = pe.puesto_id
                      and pl.ceco = coalesce(pe.ceco,'SIN-CECO')
 join puestos pu       on pu.id = pl.puesto_id
 join centros_costo cc on cc.codigo = pl.ceco
-join vw_epp_precio ep on ep.material = co.material
+left join lateral (
+    select pr.precio from precios pr
+    where pr.material = co.material and pr.vigente_desde <= co.fecha
+    order by pr.vigente_desde desc limit 1
+) historico on true
+left join precio_consumo_base base on base.material = co.material
 group by pl.id, pu.nombre, pl.ceco, cc.descripcion;
 
 -- Semáforo de calidad del dato
@@ -374,12 +398,17 @@ select count(*)                                                          as line
        count(*) filter (where estado = 'ok')                             as ok,
        count(*) filter (where estado = 'sin_dni')                        as sin_dni,
        count(*) filter (where estado = 'dni_huerfano')                   as dni_huerfano,
-       coalesce(sum(round(cantidad * precio, 2)), 0)::numeric(14,2)      as valor_total,
-       coalesce(sum(round(cantidad * precio, 2)) filter (where estado='ok'), 0)::numeric(14,2) as valor_ok,
-       coalesce(sum(round(cantidad * precio, 2)) filter (where estado='sin_dni'), 0)::numeric(14,2) as valor_sin_dni,
-       coalesce(sum(round(cantidad * precio, 2)) filter (where estado='dni_huerfano'), 0)::numeric(14,2) as valor_huerfano
+       coalesce(sum(round(cantidad * coalesce(historico.precio, base.precio, 0), 2)), 0)::numeric(14,2)      as valor_total,
+       coalesce(sum(round(cantidad * coalesce(historico.precio, base.precio, 0), 2)) filter (where estado='ok'), 0)::numeric(14,2) as valor_ok,
+       coalesce(sum(round(cantidad * coalesce(historico.precio, base.precio, 0), 2)) filter (where estado='sin_dni'), 0)::numeric(14,2) as valor_sin_dni,
+       coalesce(sum(round(cantidad * coalesce(historico.precio, base.precio, 0), 2)) filter (where estado='dni_huerfano'), 0)::numeric(14,2) as valor_huerfano
 from consumo co
-join vw_epp_precio v on v.material = co.material;
+left join lateral (
+    select pr.precio from precios pr
+    where pr.material = co.material and pr.vigente_desde <= co.fecha
+    order by pr.vigente_desde desc limit 1
+) historico on true
+left join precio_consumo_base base on base.material = co.material;
 
 -- Números de portada de la matriz (un solo registro)
 create or replace view vw_meta
