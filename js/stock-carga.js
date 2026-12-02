@@ -41,5 +41,10 @@ window.StockCarga = (function () {
     return filas[0]?.creado_en ?? null;
   }
 
-  return { guardar, ultimaFecha };
+  async function fechaStock() {
+    const filas = await solicitar('vw_stock_control?select=fecha_corte&limit=1');
+    return filas.find((fila) => fila.fecha_corte)?.fecha_corte ?? null;
+  }
+
+  return { guardar, ultimaFecha, fechaStock };
 })();

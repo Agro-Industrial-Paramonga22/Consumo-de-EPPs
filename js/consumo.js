@@ -6,6 +6,10 @@
   const U = Util;
   let META = null, COLS = [], PERSONAS = [];
   const porMaterial = new Map();
+  const fechaHoraCarga = new Intl.DateTimeFormat('es-PE', {
+    timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
 
   const st = { gerencia: '', seccion: '', ceco: '', puesto: '', anio: '', meses: [], buscarPersona: '' };
 
@@ -20,7 +24,12 @@
     $('cuerpo').innerHTML = '<tr><td colspan="15" style="text-align:center; padding:40px; color:#94a3b8;">⏳ Cargando consumo…</td></tr>';
 
     try {
-      const r = await Promise.all([Datos.meta(), Datos.columnas()]);
+      const r = await Promise.all([
+        Datos.meta(),
+        Datos.columnas(),
+        StockCarga.ultimaFecha().catch(() => null),
+        StockCarga.fechaStock().catch(() => null)
+      ]);
       META = r[0]; COLS = r[1];
       COLS.forEach(function (c) { porMaterial.set(c.m, c); });
       
@@ -37,18 +46,25 @@
       });
       META.meses = Array.from(mesesSet).sort();
 
-      if (META.meses.length > 0) {
+      const ultimaCarga = r[2];
+      const fechaCorte = r[3];
+      if (ultimaCarga) {
         document.querySelector('.brand p').textContent =
-          U.mesCorto(META.meses[0]) + ' – ' + U.mesCorto(META.meses[META.meses.length - 1]) +
-          ' · ' + PERSONAS.length + ' personas con consumo';
-          
+          'Última carga: ' + fechaHoraCarga.format(new Date(ultimaCarga));
+      } else if (fechaCorte) {
+        const p = String(fechaCorte).slice(0, 10).split('-');
+        document.querySelector('.brand p').textContent =
+          'Stock disponible al ' + p[2] + '/' + p[1] + '/' + p[0];
+      } else {
+        document.querySelector('.brand p').textContent = 'Sin stock cargado';
+      }
+
+      if (META.meses.length > 0) {
         const aniosDisponibles = Array.from(new Set(META.meses.map(m => m.split('-')[0]))).sort().reverse();
         if (aniosDisponibles.length > 0) {
           st.anio = aniosDisponibles[0]; 
           st.meses = []; 
         }
-      } else {
-        document.querySelector('.brand p').textContent = 'Sin datos de consumo';
       }
 
       pintarFiltros();
