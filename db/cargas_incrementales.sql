@@ -16,8 +16,7 @@ insert into precio_consumo_base (material, precio)
 select distinct on (p.material) p.material, p.precio
 from precios p
 where p.vigente_desde <= (now() at time zone 'America/Lima')::date
-  and exists (select 1 from consumo c where c.material = p.material)
-order by p.material, p.vigente_desde desc
+order by p.material, p.vigente_desde
 on conflict (material) do nothing;
 
 create or replace view vw_consumo_persona
@@ -31,7 +30,7 @@ join personas pe       on pe.dni = co.dni
 left join puestos pu   on pu.id = pe.puesto_id
 left join centros_costo cc on cc.codigo = coalesce(pe.ceco,'SIN-CECO')
 left join secciones s  on s.id = cc.seccion_id
-join epp e on e.material = co.material
+join epp e on e.material = co.material and e.activo
 left join familias f on f.id = e.familia_id
 left join lateral (
     select pr.precio from precios pr
@@ -53,6 +52,7 @@ select c.dni,
        p.ceco                                            as ceco,
        coalesce(g.nombre, 'Sin asignar'::text)           as gerencia
 from consumo c
+join epp e                   on e.material = c.material and e.activo
 left join personas p        on c.dni = p.dni
 left join puestos pu        on p.puesto_id = pu.id
 left join centros_costo cc  on p.ceco = cc.codigo
@@ -136,6 +136,89 @@ left join lateral (
       and fecha <= corte.f
 ) cp on true;
 
+create or replace function public.validar_solicitudes_recibidas() returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+    v_corte date;
+    v_id bigint;
+    v_actualizadas integer := 0;
+begin
+    select max(fecha_corte) into v_corte from stock_corte;
+    if v_corte is null then return 0; end if;
+
+    for v_id in
+        select s.id
+        from solicitud s
+        where s.estado = 'creada'
+          and exists (
+              select 1 from solicitud_item si
+              join stock_corte sc on sc.material = si.material and sc.fecha_corte = v_corte
+              where si.solicitud_id = s.id
+                and coalesce(sc.observado_en, sc.fecha_corte) = v_corte
+          )
+        order by s.fecha_creacion, s.id
+    loop
+        if not exists (
+            select 1
+            from solicitud_item actual
+            left join lateral (
+                select sum(sc.libre) as stock
+                from stock_corte sc
+                where sc.material = actual.material
+                  and sc.fecha_corte = v_corte
+                  and coalesce(sc.observado_en, sc.fecha_corte) = v_corte
+            ) st on true
+            left join lateral (
+                select coalesce(sum(c.cantidad), 0) as cantidad
+                from consumo c
+                where c.material = actual.material
+                  and c.fecha > coalesce(s.corte_fecha, s.fecha_creacion)
+                  and c.fecha <= v_corte
+            ) cp on true
+            left join lateral (
+                select coalesce(sum(prev.cantidad), 0) as cantidad
+                from solicitud anterior
+                join solicitud_item prev on prev.solicitud_id = anterior.id
+                where anterior.estado in ('creada', 'recepcionada')
+                  and (anterior.fecha_creacion, anterior.id) < (s.fecha_creacion, s.id)
+                  and prev.material = actual.material
+                  and prev.solicitud_id <> s.id
+            ) pendientes on true
+            where actual.solicitud_id = v_id
+              and coalesce(st.stock, 0) - actual.stock_al_pedir
+                    + cp.cantidad - pendientes.cantidad < actual.cantidad
+        ) then
+            update solicitud set estado = 'recepcionada'
+            where id = v_id and estado = 'creada';
+            v_actualizadas := v_actualizadas + 1;
+        end if;
+    end loop;
+    return v_actualizadas;
+end $$;
+
+revoke all on function public.validar_solicitudes_recibidas() from public, anon, authenticated;
+
+create or replace function public.eliminar_solicitud(p_id bigint, p_clave text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+    v_eliminadas integer;
+begin
+    if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
+        raise exception 'Clave de carga inválida';
+    end if;
+
+    delete from solicitud
+    where id = p_id and estado = 'creada';
+    get diagnostics v_eliminadas = row_count;
+    if v_eliminadas = 0 then
+        raise exception 'Solo se pueden eliminar SOLPED que sigan en estado creada.';
+    end if;
+    return jsonb_build_object('id', p_id, 'eliminada', true);
+end $$;
+
+revoke all on function public.eliminar_solicitud(bigint, text) from public;
+grant execute on function public.eliminar_solicitud(bigint, text) to anon, authenticated;
+
 create or replace function public.cargar_stock(p jsonb, p_clave text)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -194,21 +277,72 @@ begin
                               'omitidas', v_omitidas, 'conservadas', v_conservadas);
 end $$;
 
-create or replace function public.cargar_incremental(p jsonb, p_clave text) returns jsonb
+create or replace function public.cargar_stock_actual(p_stock jsonb, p_clave text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+    v_fecha date := (now() at time zone 'America/Lima')::date;
+    v_resultado jsonb;
+    v_cargado_en timestamptz;
+    v_recepcionadas integer;
+begin
+    if p_clave is null or p_clave is distinct from (select valor from config where clave = 'clave_carga') then
+        raise exception 'Clave de carga incorrecta';
+    end if;
+    perform pg_advisory_xact_lock(8412, 1010);
+    -- Un corte manual futuro ya existente no debe ocultar el nuevo stock.
+    select greatest(v_fecha, max(fecha_corte)) into v_fecha from stock_corte;
+    v_resultado := public.cargar_stock(jsonb_build_object(
+        'fecha_corte', v_fecha, 'corte_completo', true, 'stock', p_stock
+    ), p_clave);
+
+    if (v_resultado->>'filas')::int > 0 then
+        v_recepcionadas := public.validar_solicitudes_recibidas();
+        v_cargado_en := clock_timestamp();
+        insert into config (clave, valor)
+        values ('stock_ultima_carga', to_jsonb(v_cargado_en) #>> '{}')
+        on conflict (clave) do update set valor = excluded.valor;
+    end if;
+    return v_resultado || jsonb_build_object(
+        'cargado_en', v_cargado_en, 'solicitudes_recepcionadas', coalesce(v_recepcionadas, 0)
+    );
+end $$;
+
+revoke all on function public.cargar_stock(jsonb, text) from public, anon, authenticated;
+revoke all on function public.cargar_stock_actual(jsonb, text) from public;
+grant execute on function public.cargar_stock_actual(jsonb, text) to anon, authenticated;
+
+create or replace view public.vw_stock_ultima_carga as
+select valor as cargado_en from public.config where clave = 'stock_ultima_carga';
+grant select on public.vw_stock_ultima_carga to anon, authenticated;
+
+create table if not exists public.consumo_posiciones_sap (
+    reserva text not null,
+    posicion text not null,
+    grupo_anterior jsonb,
+    primary key (reserva, posicion)
+);
+
+alter table public.consumo_posiciones_sap enable row level security;
+revoke all on table public.consumo_posiciones_sap from public, anon, authenticated;
+
+alter table public.consumo
+    add column if not exists reserva_sap text,
+    add column if not exists posicion_sap text;
+
+create or replace function public.cargar_incremental_sap(p jsonb, p_clave text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
     v_hoy date := (now() at time zone 'America/Lima')::date;
     v_ultimo date;
     v_consumo int := 0;
     v_total_consumo int := jsonb_array_length(coalesce(p->'consumo', '[]'::jsonb));
-    v_corregir boolean := coalesce((p->>'corregir_consumo')::boolean, false);
     v_omitido int := 0;
     v_precios int := 0;
     v_personas int := 0;
     v_plazas int := 0;
-    v_epps int := 0;
     v_stock jsonb;
     v_faltante text;
+    v_solicitudes_recepcionadas integer := 0;
 begin
     if p_clave is null or p_clave is distinct from (select valor from config where clave = 'clave_carga') then
         raise exception 'Clave de carga incorrecta';
@@ -246,23 +380,11 @@ begin
     on conflict (puesto_id, ceco) do nothing;
     get diagnostics v_plazas = row_count;
 
-    insert into epp (material, descripcion, familia_id, unidad, factor, solo_soldadura)
-    select x.material, x.descripcion, f.id, coalesce(x.unidad, 'UN'),
-           coalesce(x.factor, 1), coalesce(x.solo_soldadura, false)
-    from jsonb_to_recordset(p->'epp') as x(material text, descripcion text, familia text,
-                                           unidad text, factor numeric, solo_soldadura boolean)
-    join familias f on f.codigo = x.familia
-    where not exists (select 1 from epp_descartado d where d.material = x.material)
-    on conflict (material) do nothing;
-    get diagnostics v_epps = row_count;
-
     insert into precios (material, precio, vigente_desde, fuente)
     select x.material, x.precio, v_hoy, coalesce(x.fuente, 'SAP')
-    from jsonb_to_recordset(p->'precios') as x(material text, precio numeric, fuente text, provisional boolean)
+    from jsonb_to_recordset(p->'precios') as x(material text, precio numeric(12,4), fuente text)
     join epp e on e.material = x.material and e.activo
     where not exists (select 1 from epp_descartado d where d.material = x.material)
-      and (not coalesce(x.provisional, false)
-           or not exists (select 1 from precios pr where pr.material = x.material))
       and x.precio is distinct from (
           select pr.precio from precios pr
           where pr.material = x.material and pr.vigente_desde <= v_hoy
@@ -282,33 +404,16 @@ begin
     where personas.fuente <> 'MANUAL'
       and (personas.fuente <> 'MAE' or excluded.fuente = 'MAE');
     get diagnostics v_personas = row_count;
-
     if v_total_consumo > 0 then
         select max(fecha) into v_ultimo from consumo;
 
-        select x.material into v_faltante
-        from jsonb_to_recordset(p->'consumo') as x(fecha date, material text)
-        where (v_corregir or v_ultimo is null or x.fecha > v_ultimo)
-          and not exists (select 1 from epp e where e.material = x.material)
-          and not exists (select 1 from epp_descartado d where d.material = x.material)
-        limit 1;
-        if found then
-            raise exception 'El material % no existe en Cat?logo. Reg?stralo o incluye su Excel de costos.', v_faltante;
-        end if;
-
-        select count(*) into v_omitido
-        from jsonb_to_recordset(p->'consumo') as x(fecha date, material text)
-        where (not v_corregir and x.fecha <= v_ultimo)
-           or not exists (select 1 from epp e where e.material = x.material);
-
-        create temporary table carga_consumo_grupos on commit drop as
+        create temporary table carga_consumo_sap on commit drop as
         with entrada as (
-            select x.fecha, x.material, x.cantidad, coalesce(nullif(x.unidad, ''), e.unidad) as unidad,
-                   coalesce(nullif(trim(x.dni), ''), nombre.dni) as dni,
-                   nullif(trim(x.ref_texto), '') as ref_texto
-            from jsonb_to_recordset(p->'consumo') as x(fecha date, material text, cantidad numeric,
-                                                       unidad text, dni text, ref_texto text)
-            join epp e on e.material = x.material
+            select x.*, coalesce(nullif(trim(x.dni), ''), nombre.dni) as dni_resuelto
+            from jsonb_to_recordset(p->'consumo') as x(
+                fecha date, material text, cantidad numeric(12,2), unidad text,
+                dni text, ref_texto text, reserva text, posicion text
+            )
             left join lateral (
                 select min(pe.dni::text) as dni
                 from personas pe
@@ -316,51 +421,120 @@ begin
                   and upper(trim(pe.nombre)) = upper(trim(x.ref_texto))
                 having count(*) = 1
             ) nombre on true
-            where v_corregir or v_ultimo is null or x.fecha > v_ultimo
+            where (v_ultimo is null or x.fecha >= v_ultimo)
+              and not exists (
+                  select 1 from consumo_posiciones_sap s
+                  where s.reserva = x.reserva and s.posicion = x.posicion
+              )
+              and not exists (select 1 from epp_descartado d where d.material = x.material)
         )
-        select fecha, material, sum(cantidad) as cantidad, unidad,
-               max(dni) as dni, max(ref_texto) as ref_texto
-        from entrada
-        group by fecha, material, unidad, dni, case when dni is null then ref_texto end;
+        select x.fecha, x.material, x.cantidad,
+               coalesce(nullif(trim(x.unidad), ''), e.unidad) as unidad,
+               x.dni_resuelto as dni, nullif(trim(x.ref_texto), '') as ref_texto,
+               x.reserva, x.posicion, e.material is not null as material_valido,
+               jsonb_build_array(x.fecha, x.material, coalesce(nullif(trim(x.unidad), ''), e.unidad),
+                   x.dni_resuelto, case when x.dni_resuelto is null then upper(nullif(trim(x.ref_texto), '')) end
+               ) as grupo
+        from entrada x
+        left join epp e on e.material = x.material;
 
-        if v_corregir then
-            delete from consumo c
-            using pg_temp.carga_consumo_grupos x
-            where c.fecha = x.fecha and c.material = x.material and c.unidad = x.unidad
-              and (
-                (x.dni is not null and c.dni = x.dni::char(8))
-                or (c.dni is null and x.ref_texto is not null
-                    and upper(trim(c.ref_texto)) = upper(x.ref_texto))
-                or (x.dni is null and nullif(trim(c.ref_texto), '') is not distinct from x.ref_texto
-                    and (x.ref_texto is not null or c.dni is null))
-              );
+        if exists (
+            select 1 from pg_temp.carga_consumo_sap
+            where reserva is null or reserva !~ '^[0-9]+$'
+               or posicion is null or posicion !~ '^[0-9]+$'
+        ) then
+            raise exception 'Cada consumo debe tener una reserva y posición de SAP.';
         end if;
 
-        insert into consumo (fecha, material, cantidad, unidad, dni, ref_texto, estado)
+        select material into v_faltante
+        from pg_temp.carga_consumo_sap
+        where not material_valido
+        limit 1;
+        if found then
+            raise exception 'El material % no existe en Catálogo. Regístralo antes de cargar su consumo.', v_faltante;
+        end if;
+
+        -- Los registros anteriores a la migración no tienen posición SAP.
+        -- Conciliar el último día si el Excel incluye movimientos de ese día.
+        create temporary table carga_consumo_anterior on commit drop as
+        with historico as (
+            select jsonb_build_array(c.fecha, c.material, c.unidad, nullif(trim(c.dni), ''),
+                       case when c.dni is null then upper(nullif(trim(c.ref_texto), '')) end
+                   ) as grupo,
+                   sum(c.cantidad) as cantidad
+            from consumo c
+            where c.fecha = v_ultimo and c.reserva_sap is null
+            group by 1
+            having sum(c.cantidad) <> 0
+        )
+        select h.grupo, h.cantidad
+        from historico h
+        where not exists (
+            select 1 from consumo_posiciones_sap s where s.grupo_anterior = h.grupo
+        );
+
+        create temporary table carga_consumo_conciliada on commit drop as
+        with secuencia as (
+            select x.*, h.cantidad as existente,
+                   row_number() over orden as orden,
+                   sum(x.cantidad) over orden as acumulado
+            from pg_temp.carga_consumo_sap x
+            left join pg_temp.carga_consumo_anterior h using (grupo)
+            window orden as (
+                partition by x.grupo
+                order by length(x.reserva), x.reserva, length(x.posicion), x.posicion
+                rows unbounded preceding
+            )
+        )
+        select s.*, min(orden) filter (where acumulado = existente) over (partition by grupo) as fin_anterior
+        from secuencia s;
+
+        if exists (select 1 from pg_temp.carga_consumo_sap where fecha = v_ultimo)
+           and exists (
+            select 1 from pg_temp.carga_consumo_anterior h
+            where not exists (
+                select 1 from pg_temp.carga_consumo_conciliada x
+                where x.grupo = h.grupo and x.fin_anterior is not null
+            )
+        ) then
+            raise exception 'No se pudo conciliar el consumo anterior. Incluye el último día registrado completo en el Excel de SAP.';
+        end if;
+
+        insert into consumo_posiciones_sap (reserva, posicion, grupo_anterior)
+        select reserva, posicion, case when orden <= fin_anterior then grupo end
+        from pg_temp.carga_consumo_conciliada;
+
+        insert into consumo (fecha, material, cantidad, unidad, dni, ref_texto, estado, reserva_sap, posicion_sap)
         select x.fecha, x.material, x.cantidad, x.unidad, x.dni, x.ref_texto,
                case when x.dni is null then 'sin_dni'
-                    when pe.dni is null then 'dni_huerfano' else 'ok' end
-        from pg_temp.carga_consumo_grupos x
-        left join personas pe on pe.dni = x.dni::char(8);
+                    when pe.dni is null then 'dni_huerfano' else 'ok' end,
+               x.reserva, x.posicion
+        from pg_temp.carga_consumo_conciliada x
+        left join personas pe on pe.dni = x.dni::char(8)
+        where x.fin_anterior is null or x.orden > x.fin_anterior;
         get diagnostics v_consumo = row_count;
+        v_omitido := v_total_consumo - v_consumo;
+    end if;
+
+    if v_total_consumo > 0 then
+        v_solicitudes_recepcionadas := public.validar_solicitudes_recibidas();
     end if;
 
     if jsonb_array_length(coalesce(p->'stock', '[]'::jsonb)) > 0 then
-        v_stock := public.cargar_stock(jsonb_build_object(
-            'fecha_corte', coalesce((p->>'fecha_corte_stock')::date, v_hoy),
-            'corte_completo', coalesce((p->>'stock_completo')::boolean, false),
-            'stock', p->'stock'), p_clave);
+        v_stock := public.cargar_stock_actual(p->'stock', p_clave);
     end if;
 
     return jsonb_build_object(
-        'personas', v_personas, 'plazas', v_plazas, 'epps', v_epps, 'precios', v_precios,
+        'personas', v_personas, 'plazas', v_plazas, 'precios', v_precios,
         'consumo', v_consumo, 'consumo_omitido', v_omitido,
-        'corte_consumo_anterior', v_ultimo, 'stock', v_stock
+        'corte_consumo_anterior', v_ultimo, 'stock', v_stock,
+        'solicitudes_recepcionadas', v_solicitudes_recepcionadas
     );
 end $$;
 
-revoke all on function public.cargar_incremental(jsonb, text) from public;
-grant execute on function public.cargar_incremental(jsonb, text) to anon, authenticated;
+revoke all on function public.cargar_incremental(jsonb, text) from public, anon, authenticated;
+revoke all on function public.cargar_incremental_sap(jsonb, text) from public;
+grant execute on function public.cargar_incremental_sap(jsonb, text) to anon, authenticated;
 
 -- El cliente antiguo dividia el consumo en lotes sin respetar el cierre del dia.
 create or replace function public.cargar_todo(p jsonb, p_clave text) returns jsonb
@@ -369,4 +543,5 @@ begin
     raise exception 'Actualiza la pagina para usar la carga incremental.';
 end $$;
 
+notify pgrst, 'reload schema';
 commit;

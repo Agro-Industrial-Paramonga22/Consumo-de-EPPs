@@ -23,7 +23,12 @@
 
   const nf = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 2 });
   const soles = new Intl.NumberFormat('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fechaHoraCarga = new Intl.DateTimeFormat('es-PE', {
+    timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
 
+  let ultimaCarga = null;
   let FILAS = [];
   let SOLICITUDES = [];
   let CFG_STOCK = { solicitante: 'cchunga', centro: '8412', almacen: '1010', dias: 8, numNec: 'DSST' };
@@ -89,9 +94,11 @@
       rest('config?select=clave,valor'),
       rest('solicitud?select=id,fecha_creacion,fecha_entrega,estado,solicitante&order=id.desc&limit=200'),
       rest('vw_solicitud_estado?select=*&limit=2000'),
-      rest('vw_consumo_mensual?select=material,anio,mes,cantidad&anio=in.(2025,2026)&limit=20000')
+      rest('vw_consumo_mensual?select=material,anio,mes,cantidad&anio=in.(2025,2026)&limit=20000'),
+      StockCarga.ultimaFecha().catch(() => null)
     ]);
 
+    ultimaCarga = res[5];
     FILAS = res[0].map(function (x) {
       return {
         m: x.material, d: x.descripcion, f: x.familia, u: x.unidad,
@@ -197,13 +204,13 @@
     const v = visibles();
     const f = corte();
 
-    if (f) {
-      const p = f.split('-');
-      $('sub').textContent = 'Corte de stock: ' + p[2] + '/' + p[1] + '/' + p[0]
-        + ' · mínimo = consumo promedio 12 m × 1,5';
+    if (ultimaCarga || f) {
+      $('sub').textContent = (ultimaCarga
+        ? 'Última carga: ' + fechaHoraCarga.format(new Date(ultimaCarga))
+        : 'Stock disponible al ' + fechaCL(f));
       $('sin-corte').classList.add('oculto');
     } else {
-      $('sub').textContent = 'Sin corte cargado';
+      $('sub').textContent = 'Sin stock cargado';
       $('sin-corte').classList.remove('oculto');
     }
 
@@ -319,8 +326,7 @@
             + '<td style="white-space:nowrap">'
             + '<button class="btn-sec btn-mini" data-ver="' + s.id + '">Ver</button> '
             + (s.estado === 'creada'
-                ? '<button class="btn-sec btn-mini" data-rec="' + s.id + '">Recepcionada</button> '
-                  + '<button class="btn-sec btn-mini" data-anu="' + s.id + '" style="color:#b91c1c">Anular</button>'
+                ? '<button class="btn-sec btn-mini" data-anu="' + s.id + '" style="color:#b91c1c">Anular</button>'
                 : '')
             + '</td></tr>';
         }).join('')
@@ -696,10 +702,15 @@
   }
 
   async function cambiarEstado(id, estado) {
+    if (estado === 'recepcionada') return;
     try {
-      await rpc('estado_solicitud', { p_id: id, p_estado: estado, p_clave: CLAVE });
+      if (estado === 'anulada') {
+        await rpc('eliminar_solicitud', { p_id: id, p_clave: CLAVE });
+      } else {
+        await rpc('estado_solicitud', { p_id: id, p_estado: estado, p_clave: CLAVE });
+      }
       await cargar();
-      toast('Solicitud #' + id + ' → ' + estado);
+      toast(estado === 'anulada' ? 'Solicitud #' + id + ' eliminada' : 'Solicitud #' + id + ' → ' + estado);
     } catch (e) {
       alert('Error: ' + e.message);
     }
@@ -943,20 +954,18 @@
       if (!filas.length) throw new Error('El archivo no tiene filas con material.');
 
       msg.textContent = 'Subiendo ' + filas.length + ' filas…';
-      const fecha = $('fecha-corte-stock').value || null;
-      const completo = $('stock-completo').checked;
-      const res = await rpc('cargar_stock', {
-        p: { fecha_corte: fecha, corte_completo: completo, stock: filas }, p_clave: CLAVE
-      });
+      const res = await StockCarga.guardar(filas);
 
       const omitidas = res.omitidas ? ' · ' + res.omitidas + ' filas excluidas' : '';
-      const conservadas = res.conservadas ? ' · ' + res.conservadas + ' filas conservadas' : '';
       msg.textContent = (res.filas
-        ? 'Corte ' + fechaCL(res.fecha_corte) + ' cargado: ' + res.filas + ' filas'
-        : 'Sin filas para cargar. Se conservó el corte anterior.')
-        + omitidas + conservadas + (vacias ? ' · ' + vacias + ' vacías ignoradas' : '');
+        ? 'Stock actualizado: ' + res.filas + ' filas'
+        : 'Sin filas válidas para actualizar el stock.')
+        + omitidas + (vacias ? ' · ' + vacias + ' vacías ignoradas' : '');
       if (!res.filas) return;
-      toast('Corte cargado');
+      if (res.solicitudes_recepcionadas) {
+        msg.textContent += ' · ' + res.solicitudes_recepcionadas + ' SOLPED recepcionadas automáticamente';
+      }
+      toast('Stock actualizado');
       await cargar();
       await revisarNuevos();
     } catch (e) {
@@ -997,7 +1006,7 @@
     if (t.dataset && t.dataset.ver) { verSolicitud(Number(t.dataset.ver)); return; }
     if (t.dataset && t.dataset.rec) { cambiarEstado(Number(t.dataset.rec), 'recepcionada'); return; }
     if (t.dataset && t.dataset.anu) {
-      if (confirm('¿Anular la solicitud #' + t.dataset.anu + '?')) {
+      if (confirm('¿Eliminar definitivamente la solicitud #' + t.dataset.anu + ' y sus ítems?')) {
         cambiarEstado(Number(t.dataset.anu), 'anulada');
       }
     }

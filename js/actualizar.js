@@ -48,8 +48,12 @@
   function fmt(n) { return new Intl.NumberFormat('es-PE').format(n); }
 
   async function subirIncremental(payload) {
-    $('estado').textContent = 'Guardando la actualización?';
-    const resp = await fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/cargar_incremental', {
+    $('estado').textContent = 'Guardando la actualización…';
+    if (Array.isArray(payload.stock) && Object.keys(payload).length === 1) {
+      if (!payload.stock.length) throw new Error('El Excel no tiene filas de stock.');
+      return { stock: await StockCarga.guardar(payload.stock) };
+    }
+    const resp = await fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/cargar_incremental_sap', {
       method: 'POST',
       headers: {
         apikey: CFG.SUPABASE_KEY,
@@ -80,15 +84,6 @@
 
       if (r.errores.length) { errores(r.errores); return; }
 
-      if (r.payload.consumo && $('corregir-consumo').checked) {
-        if (!confirm('Se reemplazarán los totales de los grupos incluidos en el Excel. '
-          + 'Confirma que el archivo contiene todas las líneas de esos grupos.')) return;
-        r.payload.corregir_consumo = true;
-      }
-      if (r.payload.stock) {
-        r.payload.fecha_corte_stock = $('fecha-corte-stock').value || null;
-        r.payload.stock_completo = $('stock-completo').checked;
-      }
       const res = await subirIncremental(r.payload);
       let htmlResumen = '<table class="resumen-tabla">';
       if (r.payload.personas) {
@@ -96,18 +91,19 @@
         htmlResumen += fila('Plazas nuevas', fmt(res.plazas));
       }
       if (r.payload.precios) {
-        htmlResumen += fila('EPPs nuevos', fmt(res.epps));
         htmlResumen += fila('Precios con nueva vigencia', fmt(res.precios));
       }
       if (r.payload.consumo) {
-        htmlResumen += fila(r.payload.corregir_consumo ? 'Grupos de consumo guardados' : 'Grupos de consumo nuevos', fmt(res.consumo));
-        htmlResumen += fila('Filas omitidas por fecha o material descartado', fmt(res.consumo_omitido));
-        if (res.corte_consumo_anterior) htmlResumen += fila('Fecha ya registrada', res.corte_consumo_anterior);
+        htmlResumen += fila('Posiciones nuevas de consumo', fmt(res.consumo));
+        htmlResumen += fila('Posiciones ya registradas u omitidas', fmt(res.consumo_omitido));
+        if (res.corte_consumo_anterior) htmlResumen += fila('Último día antes de la carga', res.corte_consumo_anterior);
       }
       if (res.stock) {
         htmlResumen += fila('Filas de stock procesadas', fmt(res.stock.filas));
-        htmlResumen += fila('Filas de stock excluidas', fmt(res.stock.omitidas));
-        htmlResumen += fila('Filas de stock conservadas del corte anterior', fmt(res.stock.conservadas));
+        htmlResumen += fila('Filas de stock excluidas', fmt(res.stock.omitidas ?? 0));
+      }
+      if (res.solicitudes_recepcionadas || res.stock || r.payload.consumo) {
+        htmlResumen += fila('SOLPED recepcionadas automáticamente', fmt(res.solicitudes_recepcionadas ?? 0));
       }
 
       htmlResumen += '</table><p style="margin:14px 0 0;font-size:13px"><a href="index.html">Ver la matriz →</a></p>';

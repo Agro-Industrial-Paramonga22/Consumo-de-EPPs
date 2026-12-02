@@ -1109,7 +1109,24 @@ body:has(.tabla-wrap.fullscreen) .drawer {
 }
 
 .pagina-matriz main {
-  padding: 12px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  padding: 12px 24px 8px;
+}
+
+.pagina-matriz #app {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pagina-matriz main > header,
+.pagina-matriz .filtros,
+.pagina-matriz .pie {
+  flex-shrink: 0;
 }
 
 .pagina-matriz .filtros {
@@ -1185,7 +1202,9 @@ body:has(.tabla-wrap.fullscreen) .drawer {
 }
 
 .pagina-matriz .tabla-wrap:not(.fullscreen) {
-  max-height: max(260px, calc(100dvh - 170px));
+  flex: 1;
+  min-height: 260px;
+  max-height: none;
 }
 
 .pagina-matriz .matriz thead th {
@@ -1267,9 +1286,6 @@ body:has(.tabla-wrap.fullscreen) .drawer {
     margin-left: 0;
   }
 
-  .pagina-matriz .tabla-wrap:not(.fullscreen) {
-    max-height: max(260px, calc(100dvh - 300px));
-  }
 /* Campana de stock del encabezado común */
 .topbar nav .nav-notificaciones {
   box-sizing: border-box;

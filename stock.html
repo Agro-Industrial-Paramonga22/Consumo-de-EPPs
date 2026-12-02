@@ -300,9 +300,6 @@
   align-items: center;
   gap: 8px;
 }
-.stock-opciones-corte { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px;
-  font-size: 11.5px; color: #385466; }
-.stock-opciones-corte label { display: inline-flex; align-items: center; gap: 5px; }
 .stock-filtros #f-buscar { width: 181px; min-width: 0; max-width: 100%; height: 33px; }
 .stock-filtros #f-buscar::placeholder { color: #526b7b; }
 .stock-filtros .chip {
@@ -485,7 +482,7 @@
   <div id="app" class="oculto">
 
     <div id="sin-corte" class="aviso oculto">
-      Todavía no hay ningún corte de stock cargado. Subí el Excel de SAP para empezar.
+      Todavía no hay stock cargado. Sube el Excel de SAP para empezar.
     </div>
 
     <section class="card stock-filtros">
@@ -501,10 +498,6 @@
         <button id="b-excluir-stock" class="btn-sec oculto" type="button">Dar de baja EPP</button>
       </div>
       <div id="estado-carga"></div>
-      <div class="stock-opciones-corte">
-        <label>Fecha de corte <input type="date" id="fecha-corte-stock"></label>
-        <label><input type="checkbox" id="stock-completo"> Excel de corte completo (ausentes quedan en cero)</label>
-      </div>
       <input type="file" id="f-archivo" accept=".xlsx,.xls" class="oculto">
     </section>
 
@@ -597,6 +590,7 @@
 <script src="js/vendor/xlsx.full.min.js"></script>
 <script src="js/config.js"></script>
 <script src="js/notificaciones-nav.js?v=1"></script>
-<script src="js/stock.js?v=3.0.8"></script>
+<script src="js/stock-carga.js?v=1"></script>
+<script src="js/stock.js?v=3.0.10"></script>
 </body>
 </html>

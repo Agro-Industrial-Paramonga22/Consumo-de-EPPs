@@ -48,7 +48,7 @@
     <section class="card">
     <h2 style="margin:0 0 6px;font-size:16px">Subir los Excel</h2>
     <p style="margin:0 0 16px;color:#64748b;font-size:13px">
-      Sube solo los archivos que quieras actualizar. Consumo incorpora fechas posteriores al último día registrado. Costos registra precios vigentes desde hoy.
+      Sube solo los archivos que quieras actualizar. Incluye el último día registrado en el Excel de consumo para incorporar posiciones nuevas de ese día. Costos registra precios vigentes desde hoy.
     </p>
 
     <div class="subir">
@@ -56,10 +56,6 @@
         <span class="nom">Consumo</span>
         <input type="file" id="f-consumo" accept=".xlsx,.xls">
         <span class="ok" id="ok-consumo"></span>
-      </label>
-      <label>
-        <input type="checkbox" id="corregir-consumo">
-        Corregir fechas registradas. Incluye todas las líneas del día, material, unidad y persona o referencia que quieras corregir.
       </label>
       <label class="fila">
         <span class="nom">Maestro de personas (MAE)</span>
@@ -81,10 +77,6 @@
         <input type="file" id="f-stock" accept=".xlsx,.xls">
         <span class="ok" id="ok-stock"></span>
       </label>
-      <div>
-        <label>Fecha de corte de Stock <input type="date" id="fecha-corte-stock"></label>
-        <label><input type="checkbox" id="stock-completo"> Corte completo de Stock (materiales ausentes quedan en cero)</label>
-      </div>
     </div>
 
     <div style="display:flex;gap:10px;align-items:center;margin-top:18px">
@@ -109,7 +101,8 @@
 <script src="js/config.js"></script>
 <script src="js/notificaciones-nav.js?v=1"></script>
 <script src="js/data.js?v=1.0.6"></script> 
-<script src="js/etl.js?v=1.1.1"></script>
-<script src="js/actualizar.js?v=1.1.1"></script>
+<script src="js/etl.js?v=1.1.3"></script>
+<script src="js/stock-carga.js?v=1"></script>
+<script src="js/actualizar.js?v=1.1.5"></script>
 </body>
 </html>

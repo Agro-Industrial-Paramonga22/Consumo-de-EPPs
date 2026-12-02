@@ -3,31 +3,6 @@
    ============================================================ */
 
 window.ETL = (function () {
-
-  const FAMILIAS = [
-    ['CASCO',      d => d.includes('CASCO') || d.includes('BARBIQUEJO') || d.includes('SUSPENSION')],
-    ['AUDITIVO',   d => d.includes('AUDIT') || d.includes('OREJERA') || d.includes('TAPON')],
-    ['RESPIRADOR', d => /RESPIR|FILTRO|MASCARILLA|CARTUCHO|PREFILTRO|RETENEDOR/.test(d)],
-    ['LENTE',      d => /LENTE|ANTEOJO|GAFAS|CARE/.test(d)],
-    ['GUANTE',     d => d.includes('GUANTE')],
-    ['BOTA',       d => /BOTA|ZAPATO|ESCARPIN|CUBREZAPATO/.test(d)],
-    ['SOLDADURA',  d => /SOLDAR|LUNA/.test(d)],
-    ['ROPA',       d => /MAMELUCO|MANDIL|CHALECO|CAPUCHA|GORRO|MANGA|CASACA/.test(d)],
-    ['ARNES',      d => d.includes('ARNES') || d.includes('FAJA')]
-  ];
-
-  const SOLDADURA_EPP = new Set([
-    '60000008532', '60000009063', '60000005279', '60000011217', '60000005122',
-    '60000005032', '60000004870', '60000005126', '60000005243', '60000005461',
-    '60000012385', '60000005383', '60000012419'
-  ]);
-
-  function familiaDe(desc) {
-    const d = String(desc || '').toUpperCase();
-    for (const [cod, test] of FAMILIAS) if (test(d)) return cod;
-    return 'OTROS';
-  }
-
   function norm(s) {
     return String(s == null ? '' : s)
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -298,52 +273,41 @@ window.ETL = (function () {
     }
 
     /* ---- COSTOS ---- */
-    const costos = new Map();
     if (archivos.costos) {
       const cos = await leer(archivos.costos);
-      const iMat = requerida('Material (Costos)', col(cos.headers, [h => h === 'MATERIAL'], 0), errores);
-      const iDesc = requerida('Descripción material (Costos)', col(cos.headers, [h => h.startsWith('DESCRIPCION')], 1), errores);
-      const iPre = requerida('Precio (Costos)', col(cos.headers, [h => h === 'PRECIO', h => h.includes('PRECIO')], 2), errores);
-      const iUni = col(cos.headers, [h => h.includes('UNIDAD')], 3);
+      const iMat = requerida('Material (Costos)', col(cos.headers, [h => h === 'MATERIAL']), errores);
+      const iPre = requerida('Precio (Costos)', col(cos.headers, [h => h === 'PRECIO', h => h.includes('PRECIO')]), errores);
+      const iBase = col(cos.headers, [h => h === 'CANTIDAD BASE']);
       if (errores.length) return { errores };
 
+      const costos = new Map();
       cos.rows.forEach(r => {
         const mat = texto(r[iMat]);
         if (!mat) return;
-        costos.set(mat, {
-          descripcion: texto(r[iDesc]),
-          unidad: (iUni >= 0 ? texto(r[iUni]) : '') || 'UN',
-          precio: numero(r[iPre]),
-          factor: 1
-        });
+        const celdaPrecio = texto(r[iPre]);
+        const precio = Number(celdaPrecio.replace(',', '.'));
+        const base = iBase >= 0 ? Number(texto(r[iBase]).replace(',', '.')) : 1;
+        if (!celdaPrecio || !Number.isFinite(precio) || precio < 0 || !Number.isFinite(base) || base <= 0) {
+          errores.push('Precio o cantidad base inválidos para el material ' + mat + '.');
+          return;
+        }
+        costos.set(mat, precio / base);
       });
-      
-      if (costos.has('60000005032')) { 
-        costos.get('60000005032').precio = 0.90;
-        costos.get('60000005032').factor = 100;
-      }
-
-      out.epp = [];
-      out.precios = [];
-      costos.forEach((c, mat) => {
-        out.epp.push({
-          material: mat, descripcion: c.descripcion, familia: familiaDe(c.descripcion),
-          unidad: c.unidad, factor: c.factor, solo_soldadura: SOLDADURA_EPP.has(mat)
-        });
-        out.precios.push({ material: mat, precio: c.precio });
-      });
+      if (errores.length) return { errores };
+      out.precios = Array.from(costos, ([material, precio]) => ({ material, precio }));
     }
 
     /* ---- CONSUMO ---- */
     if (archivos.consumo) {
       const con = await leer(archivos.consumo);
-      const iFec = requerida('Fecha base (Consumo)', col(con.headers, [h => h.startsWith('FECHA')], 0), errores);
+      const iFec = requerida('Fecha de necesidad (Consumo)', col(con.headers, [h => h === 'FECHA DE NECESIDAD', h => h === 'FECHA BASE']), errores);
+      const iReserva = requerida('Reserva (Consumo)', col(con.headers, [h => h === 'RESERVA']), errores);
+      const iPosicion = requerida('N.º pos.reserva traslado (Consumo)', col(con.headers, [h => h.includes('POS RESERVA')]), errores);
       const iCMat = requerida('Material (Consumo)', col(con.headers, [h => h === 'MATERIAL'], 1), errores);
-      const iCDesc = col(con.headers, [h => h.includes('DESCRIPCION')], 2);
-      const iCan = requerida('Cantid.reducidas (Consumo)', col(con.headers, [h => h.startsWith('CANTID')], 3), errores);
+      const iCan = requerida('Cantid.reducidas (Consumo)', col(con.headers, [h => h.startsWith('CANTID REDUCIDA') || h.startsWith('CANTIDAD REDUCIDA')]), errores);
       const iCUni = col(con.headers, [h => h.startsWith('UNIDAD')], 4);
-      const iPosBorrada = col(con.headers, [h => h.includes('POSICION BORRADA')], -1);
-      const iSalFinal = col(con.headers, [h => h.includes('SALIDA FINAL')], -1);
+      const iPosBorrada = requerida('Posición borrada (Consumo)', col(con.headers, [h => h === 'POSICION BORRADA']), errores);
+      const iSalFinal = requerida('Salida final (Consumo)', col(con.headers, [h => h === 'SALIDA FINAL']), errores);
       
       const iCDni = requerida('DNI o Dest.mercancía (Consumo)', col(con.headers, [
         h => h === 'DNI', 
@@ -358,43 +322,32 @@ window.ETL = (function () {
       const nombres = new Map();
       personas.forEach(p => { if (p.nombre) nombres.set(norm(p.nombre), p.dni); });
 
-      const usados = new Set();
-      const materialesNuevos = new Map(); 
-
       out.consumo = [];
-      
-      if (archivos.costos) {
-        out.epp = out.epp || [];
-        out.precios = out.precios || [];
-      }
 
-      con.rows.forEach(r => {
+      const posiciones = new Set();
+      con.rows.forEach((r, i) => {
         const mat = texto(r[iCMat]);
-        if (!mat) return;
-        
-        const fecha = fechaISO(r[iFec]);
-        if (!fecha) return;
-
-        const posBorrada = iPosBorrada >= 0 ? texto(r[iPosBorrada]).toUpperCase() : '';
-        const salidaFinal = iSalFinal >= 0 ? texto(r[iSalFinal]).toUpperCase() : '';
-
-        if (posBorrada === 'X') return; 
+        const posBorrada = texto(r[iPosBorrada]).toUpperCase();
+        const salidaFinal = texto(r[iSalFinal]).toUpperCase();
+        if (posBorrada === 'X') return;
         if (salidaFinal !== 'X') return;
-        
-        usados.add(mat);
-
-        const desc = (iCDesc >= 0 ? texto(r[iCDesc]) : '') || 'SIN DESCRIPCIÓN';
-        
-        if (archivos.costos && !costos.has(mat) && !materialesNuevos.has(mat)) {
-          materialesNuevos.set(mat, {
-            material: mat, descripcion: desc, familia: familiaDe(desc),
-            unidad: (iCUni >= 0 ? texto(r[iCUni]) : '') || 'UN', factor: 1,
-            solo_soldadura: SOLDADURA_EPP.has(mat), pendiente_precio: true
-          });
+        const fecha = fechaISO(r[iFec]);
+        const reserva = texto(r[iReserva]).replace(/^0+(?=\d)/, '');
+        const posicion = texto(r[iPosicion]).replace(/^0+(?=\d)/, '');
+        if (!mat || !fecha || !/^\d+$/.test(reserva) || !/^\d+$/.test(posicion)) {
+          errores.push('Consumo, fila ' + (i + 2) + '. Revisa la fecha, el material, la reserva y su posición.');
+          return;
         }
-
+        const clave = reserva + '/' + posicion;
+        if (posiciones.has(clave)) {
+          errores.push('Reserva y posición repetidas en el Excel de consumo: ' + clave);
+          return;
+        }
+        posiciones.add(clave);
         const cantidad = numero(r[iCan]);
-        const unidad = (iCUni >= 0 ? texto(r[iCUni]) : '') || (costos.get(mat) || {}).unidad || 'UN';
+        if (cantidad === 0) return;
+
+        const unidad = texto(r[iCUni]);
         
         const crudo = texto(r[iCDni]);
         let dni = null, ref = null, estado = 'sin_dni';
@@ -424,17 +377,13 @@ window.ETL = (function () {
         if (estado === 'ok') ok++; else if (estado === 'sin_dni') sinDni++; else huerfano++;
 
         out.consumo.push({
+          reserva: reserva, posicion: posicion,
           fecha: fecha, material: mat, cantidad: cantidad, unidad: unidad,
           dni: dni, ref_texto: ref, estado: estado
         });
       });
 
-      if (archivos.costos && materialesNuevos.size > 0) {
-        materialesNuevos.forEach(epp => {
-          out.epp.push(epp);
-          out.precios.push({ material: epp.material, precio: 0, provisional: true });
-        });
-      }
+      if (errores.length) return { errores };
     }
 
     /* ---- plazas ---- */
@@ -492,7 +441,6 @@ window.ETL = (function () {
       resumen: {
         personas: out.personas ? out.personas.length : 0, 
         plazas: out.plazas ? out.plazas.length : 0,
-        epps: out.epp ? out.epp.length : 0, 
         consumo: out.consumo ? out.consumo.length : 0,
         ok: ok, sin_dni: sinDni, huerfano: huerfano, 
         stock: out.stock ? out.stock.length : 0
@@ -500,5 +448,5 @@ window.ETL = (function () {
     };
   }
 
-  return { construir: construir, familiaDe: familiaDe };
+  return { construir: construir };
 })();
