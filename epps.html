@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Catálogo de EPPs · Consumo de EPPs</title>
-<link rel="stylesheet" href="css/estilos.css?v=1.3.7">
+<link rel="stylesheet" href="css/estilos.css?v=1.3.8">
 </head>
 <body class="con-menu-lateral">
 
@@ -125,9 +125,27 @@
     </div>
   </form>
 </dialog>
+<dialog id="modal-fichas" class="catalogo-dialogo" aria-labelledby="titulo-fichas">
+  <h2 id="titulo-fichas">Fichas técnicas</h2>
+  <p id="epp-fichas"></p>
+  <form id="form-fichas">
+    <div class="f-group">
+      <label for="archivo-ficha">Archivo PDF (máx. 10 MB)</label>
+      <input id="archivo-ficha" type="file" accept=".pdf,application/pdf" required>
+    </div>
+    <div class="catalogo-dialogo-acciones">
+      <button id="subir-ficha" class="btn-primario" type="submit">Añadir ficha técnica</button>
+    </div>
+  </form>
+  <p id="estado-fichas" role="status"></p>
+  <ul id="lista-fichas" class="catalogo-lista-fichas" aria-label="Fichas subidas"></ul>
+  <div class="catalogo-dialogo-acciones">
+    <button id="cerrar-fichas" class="btn-limpiar" type="button">Cerrar</button>
+  </div>
+</dialog>
 <script src="js/config.js"></script>
 <script src="js/notificaciones-nav.js?v=1"></script>
-<script src="js/data.js?v=1.1.2"></script>
-<script src="js/epps.js?v=1.1.0"></script>
+<script src="js/data.js?v=1.1.3"></script>
+<script src="js/epps.js?v=1.1.1"></script>
 </body>
 </html>

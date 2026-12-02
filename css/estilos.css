@@ -670,6 +670,8 @@ tr.vacia:hover .col-fija, tr.vacia:hover .col-total { background: #f8fafc; }
 .popover-epp-catalogo button:hover {
   background: #fee2e2;
 }
+.popover-epp-catalogo .gestionar-fichas { color: #09634e; }
+.popover-epp-catalogo .gestionar-fichas:hover { background: #ecfdf5; }
 /* =========================================
    ESTILOS UNIFICADOS PARA TABLA DE CONSUMO
    ========================================= */
@@ -1536,6 +1538,30 @@ table.catalogo-tabla td[colspan] { position: static; box-shadow: none; }
 .catalogo-dialogo-acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .catalogo-dialogo-acciones .btn-primario { background: #09634e; }
 .catalogo-dialogo-acciones .btn-primario:hover { background: #075342; }
+.catalogo-lista-fichas {
+  list-style: none;
+  padding: 0;
+  max-height: 35vh;
+  overflow-y: auto;
+}
+.catalogo-lista-fichas li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.catalogo-lista-fichas li div {
+  flex: 1 1 150px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.catalogo-lista-fichas time {
+  display: block;
+  font-size: 12px;
+  color: #475569;
+}
 
 @media (max-width: 760px) {
   .con-menu-lateral { grid-template-columns: minmax(0, 1fr); }

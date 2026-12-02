@@ -222,6 +222,42 @@ window.Datos = (function () {
       });
     },
 
+    fichasEPP: function (material) {
+      return rpc('listar_fichas_epp', { p_material: material });
+    },
+
+    agregarFichaEPP: async function (material, archivo) {
+      if (archivo.size > 10 * 1024 * 1024) {
+        throw new Error('El PDF debe pesar como máximo 10 MB.');
+      }
+      if (await archivo.slice(0, 5).text() !== '%PDF-') {
+        throw new Error('Selecciona un archivo PDF válido.');
+      }
+      const datos = await new Promise((resolve, reject) => {
+        const lector = new FileReader();
+        lector.onload = () => resolve(lector.result.split(',')[1]);
+        lector.onerror = () => reject(lector.error);
+        lector.readAsDataURL(archivo);
+      });
+      return rpc('agregar_ficha_epp', {
+        p_material: material, p_nombre: archivo.name, p_pdf: datos,
+        p_clave: CFG.CLAVE_CARGA
+      });
+    },
+
+    pdfFichaEPP: async function (material, id) {
+      const datos = await rpc('leer_ficha_epp', { p_material: material, p_id: id });
+      if (!datos) throw new Error('La ficha ya no está disponible.');
+      const bytes = Uint8Array.from(atob(datos), caracter => caracter.charCodeAt(0));
+      return new Blob([bytes], { type: 'application/pdf' });
+    },
+
+    eliminarFichaEPP: function (material, id) {
+      return rpc('eliminar_ficha_epp', {
+        p_material: material, p_id: id, p_clave: CFG.CLAVE_CARGA
+      });
+    },
+
     desactivarEPP: async function (material) {
       // Elimina del catálogo Y deja constancia en epp_descartado, para que no
       // vuelva a aparecer cuando se recargue el stock.
