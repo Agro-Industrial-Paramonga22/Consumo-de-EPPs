@@ -5,7 +5,7 @@
   async function init() {
     try {
       TODOS_LOS_EPPS = await Datos.catalogoEPPs();
-      renderTabla(TODOS_LOS_EPPS);
+      aplicarBusqueda();
       $('app').classList.remove('oculto');
       $('cargando').classList.add('oculto');
     } catch (e) {
@@ -113,8 +113,8 @@
   }
 
   // Filtro de búsqueda
-  $('f-buscar').addEventListener('input', function() {
-    const q = this.value.toLowerCase().trim();
+  function aplicarBusqueda() {
+    const q = $('f-buscar').value.toLowerCase().trim();
     if (!q) {
       renderTabla(TODOS_LOS_EPPS);
       return;
@@ -123,51 +123,62 @@
       c.d.toLowerCase().includes(q) || c.m.toLowerCase().includes(q)
     );
     renderTabla(filtrados);
-  });
+  }
+  $('f-buscar').addEventListener('input', aplicarBusqueda);
 
   // --- LÓGICA PARA AGREGAR EPP ---
+  const modalEpp = $('modal-epp');
+  const formularioEpp = $('form-nuevo-epp');
+  const guardarEpp = $('btn-guardar-add');
+  const cancelarEpp = $('btn-cancelar-add');
+
   $('btn-nuevo-epp').addEventListener('click', () => {
-    $('modal-epp').classList.remove('oculto');
-    $('add-material').value = '';
-    $('add-descripcion').value = '';
-    $('add-precio').value = '0.00';
-    $('add-material').focus();
+    formularioEpp.reset();
+    modalEpp.showModal();
   });
 
-  $('btn-cancelar-add').addEventListener('click', () => {
-    $('modal-epp').classList.add('oculto');
+  cancelarEpp.addEventListener('click', () => modalEpp.close());
+  modalEpp.addEventListener('cancel', event => {
+    if (guardarEpp.disabled) event.preventDefault();
   });
 
-  $('btn-guardar-add').addEventListener('click', async function() {
+  formularioEpp.addEventListener('submit', async function(event) {
+    event.preventDefault();
+    if (guardarEpp.disabled) return;
     const material = $('add-material').value.trim();
     const descripcion = $('add-descripcion').value.trim().toUpperCase();
     const familia_id = $('add-familia').value;
     const unidad = $('add-unidad').value.trim().toUpperCase();
-    const precio = parseFloat($('add-precio').value);
+    const precio = $('add-precio').valueAsNumber;
 
-    if (!material || !descripcion || isNaN(precio)) {
-      alert('Por favor, completa los campos obligatorios (Código, Descripción y Precio).');
+    if (!material || !descripcion || !unidad || !Number.isFinite(precio) || precio < 0) {
+      alert('Completa el código, la descripción y la unidad, e ingresa un precio válido.');
       return;
     }
 
-    const originalText = this.innerHTML;
-    this.innerHTML = 'Guardando...';
-    this.disabled = true;
+    guardarEpp.textContent = 'Guardando…';
+    guardarEpp.disabled = true;
+    cancelarEpp.disabled = true;
 
     try {
       await Datos.agregarEPP({
         material, descripcion, familia_id, unidad, precio
       });
-      
-      $('modal-epp').classList.add('oculto');
-      TODOS_LOS_EPPS = await Datos.catalogoEPPs();
-      renderTabla(TODOS_LOS_EPPS);
-      
     } catch (error) {
       alert('Error al guardar el EPP: ' + error.message);
+      return;
     } finally {
-      this.innerHTML = originalText;
-      this.disabled = false;
+      guardarEpp.textContent = 'Guardar EPP';
+      guardarEpp.disabled = false;
+      cancelarEpp.disabled = false;
+    }
+
+    modalEpp.close();
+    try {
+      TODOS_LOS_EPPS = await Datos.catalogoEPPs();
+      aplicarBusqueda();
+    } catch (error) {
+      alert('El EPP se guardó, pero no se pudo actualizar la lista. Recarga el catálogo.');
     }
   });
 

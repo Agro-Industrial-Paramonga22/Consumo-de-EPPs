@@ -4,71 +4,71 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Catálogo de EPPs · Consumo de EPPs</title>
-<link rel="stylesheet" href="css/estilos.css?v=1.2.0">
+<link rel="stylesheet" href="css/estilos.css?v=1.3.7">
 </head>
-<body>
+<body class="con-menu-lateral">
 
-<header class="topbar">
-  <div class="brand">
-    <div>
-      <h1>Catálogo de EPPs</h1>
-      <p>Administra los EPPs disponibles</p>
-    </div>
-  </div>
-  <nav>
+<details class="menu-lateral" open>
+  <summary>Gestión de EPPs</summary>
+  <nav aria-label="Navegación principal">
     <a href="index.html">Matriz</a>
     <a href="consumo.html">Consumo por persona</a>
-    <a href="epps.html" class="activo">Catálogo EPPs</a>
+    <a href="epps.html" class="activo" aria-current="page">Catálogo EPPs</a>
     <a href="stock.html">Stock</a>
-    <a href="stock.html#alertas-stock" class="nav-notificaciones"
-   data-alertas-stock aria-label="Notificaciones de stock">
-  <svg width="19" height="19" viewBox="0 0 24 24" fill="none"
-       stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
-       stroke-linejoin="round" aria-hidden="true">
-    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
-    <path d="M10 21h4"/>
-  </svg>
-  <span class="notificaciones-conteo" hidden></span>
-</a>
     <a href="actualizar.html">Actualizar datos</a>
-    <details class="nav-mas">
+    <details class="menu-lateral-mas">
       <summary>Más</summary>
-      <div class="lista">
-        <a href="uniformes.html">Matriz Uniformes</a>
-        <a href="consumo_uniformes.html">Consumo Uniformes</a>
-        <a href="actualizar_uniformes.html">Actualizar Uniformes</a>
-      </div>
+      <a href="uniformes.html">Matriz Uniformes</a>
+      <a href="consumo_uniformes.html">Consumo Uniformes</a>
+      <a href="actualizar_uniformes.html">Actualizar Uniformes</a>
     </details>
   </nav>
-</header>
+</details>
 
 <main>
+  <header class="encabezado-pagina">
+    <div class="brand">
+      <div>
+        <h1>Catálogo de EPPs</h1>
+        <p>Administra los EPPs disponibles</p>
+      </div>
+    </div>
+    <a href="stock.html#alertas-stock" class="nav-notificaciones"
+       data-alertas-stock aria-label="Notificaciones de stock">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+        <path d="M10 21h4"/>
+      </svg>
+      <span class="notificaciones-conteo" hidden></span>
+    </a>
+  </header>
   <div id="cargando" class="card cargando">
     <div class="spinner"></div>
     Cargando catálogo…
   </div>
 
   <div id="app" class="oculto">
-    <section class="card filtros" style="padding: 14px 18px; margin-bottom: 14px; display: flex; justify-content: space-between;">
-      <div class="f-group" style="flex: 1; max-width: 400px;">
+    <section class="card catalogo-filtros" aria-label="Búsqueda y acciones del catálogo">
+      <div class="f-group catalogo-busqueda">
         <label for="f-buscar">Buscar EPP (Nombre o Código)</label>
         <input type="search" id="f-buscar" placeholder="Ej: Guante, 600000...">
       </div>
-      <div class="f-group" style="justify-content: flex-end; margin-bottom: 2px; display: flex; gap: 8px;">
-        <!-- ELIMINADO EL BOTÓN DE RECONCILIAR -->
-        <button id="btn-ver-inactivos" class="btn-limpiar" type="button">Ver Inactivos</button>
+      <div class="catalogo-acciones">
+        <button id="btn-ver-inactivos" class="btn-limpiar" type="button">Ver inactivos</button>
         <button id="btn-nuevo-epp" class="btn-primario" type="button">+ Nuevo EPP</button>
       </div>
     </section>
 
-    <div class="tabla-wrap" style="max-height:calc(100vh - 250px)">
-      <table class="consumo">
+    <div class="tabla-wrap catalogo-tabla-wrap">
+      <table class="consumo catalogo-tabla">
         <thead>
           <tr>
-            <th style="width: 130px; text-align: left;">Código</th>
-            <th style="text-align: left;">Descripción</th>
-            <th style="text-align: center; width: 80px;">Unidad</th>
-            <th style="text-align: right; width: 120px;">Precio (S/)</th>
+            <th scope="col">Código</th>
+            <th scope="col">Descripción</th>
+            <th scope="col">Unidad</th>
+            <th scope="col">Precio (S/)</th>
           </tr>
         </thead>
         <tbody id="cuerpo-epps"></tbody>
@@ -78,22 +78,22 @@
 </main>
 
 <!-- MODAL PARA AGREGAR EPP -->
-<div id="modal-epp" class="modal-overlay oculto">
-  <div class="modal-content">
-    <h2>Agregar Nuevo EPP</h2>
+<dialog id="modal-epp" class="catalogo-dialogo" aria-labelledby="titulo-nuevo-epp">
+  <form id="form-nuevo-epp">
+    <h2 id="titulo-nuevo-epp">Agregar nuevo EPP</h2>
     
-    <div class="f-group" style="margin-bottom: 12px;">
-      <label>Código (Material)</label>
-      <input type="text" id="add-material" placeholder="Ej: 6000000000">
+    <div class="f-group">
+      <label for="add-material">Código (Material)</label>
+      <input type="text" id="add-material" placeholder="Ej: 6000000000" required autofocus>
     </div>
     
-    <div class="f-group" style="margin-bottom: 12px;">
-      <label>Descripción</label>
-      <input type="text" id="add-descripcion" placeholder="Ej: CASCO DE SEGURIDAD">
+    <div class="f-group">
+      <label for="add-descripcion">Descripción</label>
+      <input type="text" id="add-descripcion" placeholder="Ej: CASCO DE SEGURIDAD" required>
     </div>
     
-    <div class="f-group" style="margin-bottom: 12px;">
-      <label>Familia</label>
+    <div class="f-group">
+      <label for="add-familia">Familia</label>
       <select id="add-familia">
         <option value="1">Casco</option>
         <option value="2">Auditivo</option>
@@ -108,26 +108,26 @@
       </select>
     </div>
     
-    <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-      <div class="f-group" style="flex: 1;">
-        <label>Unidad</label>
-        <input type="text" id="add-unidad" value="UN">
+    <div class="catalogo-dialogo-campos">
+      <div class="f-group">
+        <label for="add-unidad">Unidad</label>
+        <input type="text" id="add-unidad" value="UN" required>
       </div>
-      <div class="f-group" style="flex: 1;">
-        <label>Precio (S/)</label>
-        <input type="number" step="0.01" id="add-precio" value="0.00">
+      <div class="f-group">
+        <label for="add-precio">Precio (S/)</label>
+        <input type="number" min="0" step="0.01" id="add-precio" value="0.00" required>
       </div>
     </div>
     
-    <div style="display: flex; justify-content: flex-end; gap: 10px;">
+    <div class="catalogo-dialogo-acciones">
       <button id="btn-cancelar-add" class="btn-limpiar" type="button">Cancelar</button>
-      <button id="btn-guardar-add" class="btn-primario" type="button">Guardar EPP</button>
+      <button id="btn-guardar-add" class="btn-primario" type="submit">Guardar EPP</button>
     </div>
-  </div>
-</div>
+  </form>
+</dialog>
 <script src="js/config.js"></script>
 <script src="js/notificaciones-nav.js?v=1"></script>
 <script src="js/data.js?v=1.0.6"></script>
-<script src="js/epps.js"></script>
+<script src="js/epps.js?v=1.1.0"></script>
 </body>
 </html>

@@ -33,6 +33,8 @@
   let ACCION_MODAL = null;
   let filtro = 'todos';
   let texto = '';
+  let materialSeleccionado = null;
+  let guardandoExclusion = false;
 
   const LS_CART = 'epp_stock_cart';
   const LS_EDIT = 'epp_stock_edit';
@@ -220,7 +222,8 @@
         return '<tr data-m="' + esc(x.m) + '">'
           + '<td><span class="pill ' + CLASE[x.estado] + '">' + ETIQUETA[x.estado] + '</span></td>'
           + '<td class="cod">' + esc(x.m) + '</td>'
-          + '<td class="nom">' + esc(x.d) + '<div class="fam">' + esc(x.f || '') + '</div></td>'
+          + '<td class="nom"><button type="button" class="stock-seleccionar" aria-pressed="false">'
+          + esc(x.d) + '</button></td>'
           + '<td>' + esc(x.u || '') + '</td>'
           + '<td>' + soles.format(x.cu) + '</td>'
           + '<td class="mes" data-mes="' + esc(x.m) + '" data-anio="2025" title="Ver mes a mes">'
@@ -228,12 +231,12 @@
           + '<td class="mes" data-mes="' + esc(x.m) + '" data-anio="2026" title="Ver mes a mes">'
           + (v26 ? nf.format(v26) : '—') + '</td>'
           + '<td>' + nf.format(x.prom) + '</td>'
-                    + '<td class="stock-dato' + (x.stock === 0 ? ' stock-cero' : '') + '">'
-          + '<b>' + nf.format(x.stock) + '</b></td>'
           + '<td class="editable stock-dato" data-edit="min" data-m="' + esc(x.m) + '" data-v="' + x.min
           + '" title="Mínimo ' + (x.manual ? 'manual' : 'automático')
           + ' · Automático: ' + nf.format(x.minAuto) + ' · Doble clic para editar">'
           + nf.format(x.min) + (x.manual ? '<span class="tag-manual">M</span>' : '') + '</td>'
+          + '<td class="stock-dato' + (x.stock === 0 ? ' stock-cero' : '') + '">'
+          + '<b>' + nf.format(x.stock) + '</b></td>'
           + '<td class="editable stock-dato stock-pedir" data-edit="pedir" data-m="' + esc(x.m) + '" data-v="' + pedir
           + '" title="Faltan para el mínimo: ' + nf.format(Math.max(0, x.min - x.stock))
           + ' · En tránsito: ' + nf.format(x.transito)
@@ -249,7 +252,9 @@
       }).join('');
     }
 
-       $('contador').textContent = v.length + ' de ' + FILAS.length + ' EPPs';
+    if (!v.some(x => x.m === materialSeleccionado)) materialSeleccionado = null;
+    pintarSeleccionStock();
+    $('contador').textContent = v.length + ' de ' + FILAS.length + ' EPPs';
     pintarCarrito();
     pintarSolicitudes();
 
@@ -258,10 +263,48 @@
     }
   }
 
+  function pintarSeleccionStock() {
+    $('cuerpo').querySelectorAll('.stock-seleccionar').forEach(function (boton) {
+      const fila = boton.closest('tr');
+      const seleccionada = fila.dataset.m === materialSeleccionado;
+      fila.classList.toggle('stock-seleccionada', seleccionada);
+      boton.setAttribute('aria-pressed', String(seleccionada));
+    });
+    $('b-excluir-stock').classList.toggle('oculto', materialSeleccionado === null);
+    $('b-excluir-stock').disabled = guardandoExclusion;
+  }
+
+  async function excluirSeleccionStock() {
+    const fila = FILAS.find(x => x.m === materialSeleccionado);
+    if (!fila || guardandoExclusion) return;
+    if (CARRITO.some(item => String(item.m) === fila.m)) {
+      toast('Retira este EPP del carrito antes de darlo de baja.');
+      return;
+    }
+    if (!confirm('¿Dar de baja «' + fila.d + '» (' + fila.m + ')?\n\n'
+      + 'Dejará de aparecer en Stock, Catálogo y Matriz. Se omitirá en futuras cargas del Excel de Stock '
+      + 'y se conservará su historial.')) return;
+
+    guardandoExclusion = true;
+    pintarSeleccionStock();
+    try {
+      await rpc('excluir_material_stock', { p_material: fila.m, p_clave: CLAVE });
+      FILAS = FILAS.filter(x => x.m !== fila.m);
+      if (materialSeleccionado === fila.m) materialSeleccionado = null;
+      pintar();
+      toast('EPP dado de baja: ' + fila.m);
+    } catch (e) {
+      alert('No se pudo dar de baja el EPP: ' + e.message);
+    } finally {
+      guardandoExclusion = false;
+      pintarSeleccionStock();
+    }
+  }
+
   function pintarSolicitudes() {
     const cont = $('solicitudes');
     if (!SOLICITUDES.length) {
-      cont.innerHTML = '<div style="color:#94a3b8">Sin solicitudes. Armá el carrito y marcá "solped creada".</div>';
+      cont.textContent = 'Sin solicitudes registradas';
       return;
     }
     const CL = { creada: 'p-transito', recepcionada: 'p-verde', anulada: 'p-gris' };
@@ -338,20 +381,22 @@
 
     lista.innerHTML = alertas.map(function (x) {
       const linea = CARRITO.find(i => i.m === x.m);
-      const estado = x.stock <= 0 ? 'Sin stock' :
-        x.stock < x.min ? 'Bajo mínimo' : 'En el mínimo';
       const sugerida = Math.ceil(pedirDe(x));
       const cantidad = linea ? linea.cantidad : sugerida > 0 ? sugerida : '';
       const unidad = x.u ? ' ' + esc(x.u) : '';
+      const faltante = Math.max(0, x.min - x.stock);
 
       return '<form class="alerta-stock" data-material="' + esc(x.m) + '">' +
-        '<h3>' + esc(x.d) + '</h3>' +
-        '<p>' + esc(x.m) + ' · <span class="alerta-urgencia">' + estado + '</span></p>' +
-        '<p>Stock: <strong>' + nf.format(x.stock) + unidad + '</strong>' +
-        ' · Mínimo: ' + nf.format(x.min) + unidad +
-        ' · En tránsito: ' + nf.format(x.transito) + unidad + '</p>' +
-        '<p>Faltan para el mínimo: ' + nf.format(Math.max(0, x.min - x.stock)) + unidad + '</p>' +
+        '<div class="alerta-stock-resumen"><div>' +
+        '<h3>' + esc(x.d) + '</h3><p>Código: ' + esc(x.m) + '</p></div>' +
+        '<dl class="alerta-stock-metricas">' +
+        '<div><dt>Stock</dt><dd>' + nf.format(x.stock) + unidad + '</dd></div>' +
+        '<div><dt>Mínimo</dt><dd>' + nf.format(x.min) + unidad + '</dd></div>' +
+        '<div><dt>En tránsito</dt><dd>' + nf.format(x.transito) + unidad + '</dd></div>' +
+        '</dl></div>' +
         '<div class="alerta-stock-acciones">' +
+        '<strong class="alerta-stock-faltante">' + (faltante === 1 ? 'Falta ' : 'Faltan ') +
+        nf.format(faltante) + unidad + '</strong>' +
         '<label>Cantidad <input name="cantidad" type="number" inputmode="numeric"' +
         ' min="1" step="1" required value="' + esc(cantidad) + '"></label>' +
         '<button class="btn-sec" type="submit">' +
@@ -412,8 +457,13 @@
     $('cart-n').textContent = CARRITO.length;
     const cont = $('cart-lista');
     if (!CARRITO.length) {
-      cont.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:20px 6px">El carrito está vacío.'
-        + '<br><br>Filtrá por rojo, ajustá "A solicitar" y agregá con el <b>+</b>.</div>';
+      cont.innerHTML = '<div class="cart-vacio">'
+        + '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+        + ' stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        + '<path d="M2 3h3l3 12h11l3-9H6"/>'
+        + '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></svg>'
+        + '<strong>El carrito está vacío</strong>'
+        + '<p>Agrega un EPP con el botón + de la tabla.</p></div>';
     } else {
       cont.innerHTML = CARRITO.map(function (i) {
         return '<div class="cart-item" data-m="' + esc(i.m) + '">'
@@ -894,8 +944,12 @@
         + String(hoy.getDate()).padStart(2, '0');
       const res = await rpc('cargar_stock', { p: { fecha_corte: iso, stock: filas }, p_clave: CLAVE });
 
-      msg.textContent = 'Corte ' + fechaCL(res.fecha_corte) + ' cargado: ' + res.filas + ' filas'
-        + (vacias ? ' · ' + vacias + ' vacías ignoradas' : '');
+      const omitidas = res.omitidas ? ' · ' + res.omitidas + ' filas excluidas' : '';
+      msg.textContent = (res.filas
+        ? 'Corte ' + fechaCL(res.fecha_corte) + ' cargado: ' + res.filas + ' filas'
+        : 'Sin filas para cargar. Se conservó el corte anterior.')
+        + omitidas + (vacias ? ' · ' + vacias + ' vacías ignoradas' : '');
+      if (!res.filas) return;
       toast('Corte cargado');
       await cargar();
       await revisarNuevos();
@@ -905,6 +959,15 @@
   }
 
   /* ---------------- eventos ---------------- */
+  $('cuerpo').addEventListener('click', function (ev) {
+    const boton = ev.target.closest('.stock-seleccionar');
+    if (!boton) return;
+    const material = boton.closest('tr').dataset.m;
+    materialSeleccionado = materialSeleccionado === material ? null : material;
+    pintarSeleccionStock();
+  });
+  $('b-excluir-stock').addEventListener('click', excluirSeleccionStock);
+
   document.addEventListener('click', function (ev) {
     const t = ev.target;
     const cl = t.classList || { contains: function () { return false; } };

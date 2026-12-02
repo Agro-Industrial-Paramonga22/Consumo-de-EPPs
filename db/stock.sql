@@ -58,6 +58,14 @@ create table if not exists epp_descartado (
     descartado_en  timestamptz not null default now()
 );
 
+create table if not exists stock_exclusion (
+    material   text primary key,
+    descripcion text,
+    excluido_en timestamptz not null default now()
+);
+
+alter table stock_exclusion enable row level security;
+
 drop table if exists solpe cascade;
 
 -- ---------------------------------------------------------------------
@@ -159,6 +167,7 @@ base as (
     left join stock_minimo sm on sm.material = e.material
     where e.activo
       and not exists (select 1 from epp_descartado d where d.material = e.material)
+      and not exists (select 1 from stock_exclusion x where x.material = e.material)
 ),
 con_minimo as (
     select b.*, ceil(coalesce(b.minimo_manual, b.minimo_auto)) as minimo
@@ -215,7 +224,9 @@ select u.material, u.unidad, u.libre,
        d.descripcion as descripcion_previa
 from ult u
 left join epp_descartado d on d.material = u.material
-where not exists (select 1 from epp e where e.material = u.material);
+where d.material is null
+  and not exists (select 1 from stock_exclusion x where x.material = u.material)
+  and not exists (select 1 from epp e where e.material = u.material);
 
 -- ---------------------------------------------------------------------
 -- 4. SEGURIDAD
@@ -250,15 +261,24 @@ declare
     v_fecha date;
     v_item  jsonb;
     v_rows  int := 0;
+    v_omitidas int := 0;
 begin
     if p_clave is distinct from (select valor from config where clave = 'clave_carga') then
         raise exception 'Clave de carga inválida';
     end if;
 
+    perform pg_advisory_xact_lock(8412, 1010);
     v_fecha := coalesce(nullif(p->>'fecha_corte','')::date, current_date);
-    delete from stock_corte where fecha_corte = v_fecha;
 
     for v_item in select * from jsonb_array_elements(coalesce(p->'stock', '[]'::jsonb)) loop
+        if exists (select 1 from stock_exclusion where material = trim(v_item->>'material'))
+           or exists (select 1 from epp_descartado where material = trim(v_item->>'material')) then
+            v_omitidas := v_omitidas + 1;
+            continue;
+        end if;
+        if v_rows = 0 then
+            delete from stock_corte where fecha_corte = v_fecha;
+        end if;
         insert into stock_corte (fecha_corte, material, centro, almacen, lote, unidad, libre, valor)
         values (v_fecha, trim(v_item->>'material'),
                 coalesce(v_item->>'centro',''), coalesce(v_item->>'almacen',''),
@@ -269,8 +289,31 @@ begin
         v_rows := v_rows + 1;
     end loop;
 
-    return jsonb_build_object('fecha_corte', v_fecha, 'filas', v_rows);
+    return jsonb_build_object('fecha_corte', v_fecha, 'filas', v_rows, 'omitidas', v_omitidas);
 end $$;
+
+create or replace function public.excluir_material_stock(p_material text, p_clave text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare v_material text := nullif(trim(p_material), '');
+begin
+    if p_clave is null or p_clave is distinct from (select valor from config where clave = 'clave_carga') then
+        raise exception 'Clave de carga inválida';
+    end if;
+    if v_material is null then
+        raise exception 'Código de material requerido';
+    end if;
+
+    perform pg_advisory_xact_lock(8412, 1010);
+    perform public.descartar_epp(v_material, p_clave);
+    update epp_descartado set motivo = 'eliminado desde Stock'
+    where material = v_material and motivo = 'eliminado desde el catálogo';
+    return jsonb_build_object('material', v_material, 'excluido', true);
+end $$;
+
+revoke all on function public.excluir_material_stock(text, text) from public;
+grant execute on function public.excluir_material_stock(text, text) to anon, authenticated;
 
 create or replace function public.guardar_stock_minimo(p_material text, p_minimo numeric, p_clave text)
 returns jsonb
@@ -303,6 +346,7 @@ begin
         raise exception 'Clave de carga inválida';
     end if;
 
+    perform pg_advisory_xact_lock(8412, 1010);
     select max(fecha_corte) into v_corte from stock_corte;
 
     insert into solicitud (fecha_creacion, fecha_entrega, solicitante, corte_fecha, estado, nota)
@@ -313,6 +357,10 @@ begin
     returning id into v_id;
 
     for v_item in select * from jsonb_array_elements(coalesce(p->'items','[]'::jsonb)) loop
+        if exists (select 1 from stock_exclusion where material = v_item->>'material')
+           or exists (select 1 from epp_descartado where material = v_item->>'material') then
+            raise exception 'El material % está dado de baja. Retíralo del carrito.', v_item->>'material';
+        end if;
         insert into solicitud_item (solicitud_id, material, cantidad, stock_al_pedir, precio)
         values (v_id, v_item->>'material',
                 (v_item->>'cantidad')::numeric,

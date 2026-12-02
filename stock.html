@@ -4,19 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Control de Stock · Consumo de EPPs</title>
-<link rel="stylesheet" href="css/estilos.css?v=1.2.0">
+<link rel="stylesheet" href="css/estilos.css?v=1.3.1">
 <style>
-  .stock-tabla { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  .stock-tabla th { position: sticky; top: 0; background: #f8fafc; text-align: right; padding: 6px 7px;
-    font-size: 10.5px; text-transform: uppercase; letter-spacing: .03em; color: #64748b;
-    border-bottom: 1px solid #e2e8f0; white-space: nowrap; z-index: 2; }
+  .stock-tabla { width: 100%; border-collapse: separate; border-spacing: 0;
+    font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .stock-tabla th { position: sticky; top: 0; background: #f4f7f8; text-align: right; padding: 6px 12px;
+    height: 40px; font-size: 11px; color: #385466;
+    border-bottom: 1px solid #dce5e9; white-space: nowrap; z-index: 2; }
   .stock-tabla th:first-child, .stock-tabla th:nth-child(2), .stock-tabla th:nth-child(3) { text-align: left; }
-  .stock-tabla td { padding: 6px 7px; border-bottom: 1px solid #f1f5f9; text-align: right; white-space: nowrap; }
+  .stock-tabla td { height: 40px; padding: 6px 12px; border-bottom: 1px solid #dce5e9;
+    text-align: right; white-space: nowrap; }
+  .stock-tabla tr:last-child td { border-bottom: 0; }
   .stock-tabla td:first-child, .stock-tabla td:nth-child(2), .stock-tabla td:nth-child(3) { text-align: left; }
   .stock-tabla tbody tr:hover { background: #f8fafc; }
-  .stock-tabla .nom { font-weight: 600; color: #1e293b; white-space: normal; min-width: 220px; }
-  .stock-tabla .cod { font-size: 11px; color: #94a3b8; font-variant-numeric: tabular-nums; }
-  .stock-tabla .fam { font-size: 10.5px; color: #cbd5e1; }
+  .stock-tabla .nom { font-weight: 700; white-space: normal; min-width: 220px; width: 28%; }
+  .stock-tabla .cod { font-size: 11px; color: #385466; }
   .sel-mes { border: 1px solid #e2e8f0; border-radius: 5px; font-size: 10.5px; padding: 2px 4px;
     color: #334155; background: #fff; text-transform: none; letter-spacing: 0; font-weight: 600; cursor: pointer; }
   .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 10px; font-weight: 700;
@@ -37,34 +39,43 @@
   .chip { border: 1px solid #e2e8f0; background: #fff; color: #475569; border-radius: 999px;
     padding: 5px 12px; font-size: 12px; cursor: pointer; }
   .chip.act { background: #0f172a; color: #fff; border-color: #0f172a; }
-  .barra { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .btn-sec { background: #fff; border: 1px solid #cbd5e1; color: #0f172a; padding: 7px 12px;
     border-radius: 6px; font-size: 13px; cursor: pointer; }
   .btn-sec:hover { background: #f8fafc; }
   .btn-mini { padding: 3px 9px; font-size: 11.5px; border-radius: 5px; }
-  .btn-add { width: 26px; height: 26px; border-radius: 50%; border: 1px solid #16a34a; background: #f0fdf4;
-    color: #15803d; font-weight: 700; cursor: pointer; line-height: 1; }
-  .btn-add:hover { background: #16a34a; color: #fff; }
+  .btn-add { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #84b9aa; background: #fff;
+    color: #096953; font-size: 15px; font-weight: 700; cursor: pointer; line-height: 1; }
+  .btn-add:hover:not(:disabled) { background: #edf7f3; }
+  .btn-add:disabled { opacity: .4; cursor: default; }
   .badge-sol { display: inline-block; min-width: 16px; padding: 1px 6px; border-radius: 999px;
     background: #dbeafe; color: #1d4ed8; font-size: 10.5px; font-weight: 700; cursor: pointer; }
-  #b-copiar, #b-marcar { width: 100%; }
-  .drawer.carrito { position: fixed; top: 0; right: -420px; width: 400px; height: 100vh; background: #fff;
-    border-left: 1px solid #e2e8f0; box-shadow: -12px 0 40px rgba(15,23,42,.12); z-index: 80;
-    transition: right .22s ease; display: flex; flex-direction: column; }
-  .drawer.carrito.abierto { right: 0; }
-  .cart-h { padding: 16px 18px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between;
-    align-items: center; }
+  .drawer.carrito { width: min(100%, 420px); max-width: 100%; background: #fff;
+    border-left: 1px solid #dce5e9; z-index: 80; }
+  .cart-h { padding: 15px 16px; border-bottom: 1px solid #dce5e9; display: flex; justify-content: space-between;
+    align-items: center; gap: 8px; }
   .cart-h h2 { margin: 0; font-size: 16px; }
-  .cart-h .hint { font-size: 11px; color: #94a3b8; }
-  .cart-b { flex: 1; overflow: auto; padding: 10px 14px; }
+  .cart-h .hint { font-size: 11px; color: #526b7b; }
+  .cart-b { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; }
+  .cart-vacio { margin: 4px 0; padding: 20px 12px; border: 1px solid #dce5e9; border-radius: 8px;
+    background: #f5f8f9; color: #526b7b; text-align: center; font-size: 13px; }
+  .cart-vacio svg { display: block; margin: 0 auto 8px; color: #09634e; }
+  .cart-vacio strong { display: block; color: #162d39; font-size: 14px; }
+  .cart-vacio p { margin: 5px 0 0; }
   .cart-item { display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 9px 4px; border-bottom: 1px solid #f1f5f9; }
   .cart-item .d { font-size: 12.5px; font-weight: 600; color: #1e293b; }
-  .cart-item .c { font-size: 11px; color: #94a3b8; }
+  .cart-item .c { margin-top: 3px; font-size: 11px; color: #526b7b; }
   .cart-item input { width: 64px; padding: 3px 5px; text-align: right; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 12px; }
-  .cart-item .x { background: none; border: 0; color: #cbd5e1; cursor: pointer; font-size: 14px; }
+  .cart-item .x { background: none; border: 0; color: #526b7b; cursor: pointer; font-size: 14px; }
   .cart-item .x:hover { color: #dc2626; }
-  .cart-f { border-top: 1px solid #e2e8f0; padding: 14px; background: #f8fafc; }
-  .cart-tot { display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; margin-bottom: 10px; }
+  .cart-f { display: grid; gap: 8px; border-top: 1px solid #dce5e9; padding: 12px 16px; background: #fff; }
+  .cart-tot { display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+    padding-bottom: 8px; border-bottom: 1px solid #dce5e9; font-size: 14px; font-weight: 700; }
+  #cart-total { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .cart-secundarias { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
+  .cart-secundarias .btn-sec { border-color: transparent; color: #385466; }
+  .cart-secundarias #b-vaciar { color: #a72d2d; }
+  #b-copiar, #b-carrito-desde-notificaciones { background: #09634e; border-color: #09634e; color: #fff; }
+  #b-copiar:hover, #b-carrito-desde-notificaciones:hover { background: #075342; }
   .modal { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: flex; align-items: center;
     justify-content: center; z-index: 120; }
   .modal .caja { background: #fff; border-radius: 12px; max-width: 820px; width: calc(100% - 40px);
@@ -163,7 +174,8 @@
 }
 
 .notificaciones-pie {
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid #dce5e9;
+  justify-content: flex-end;
 }
 
 .notificaciones-cabecera h2,
@@ -172,12 +184,19 @@
 }
 
 .notificaciones-cabecera h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 17px;
 }
+.notificaciones-cabecera h2 svg { color: #09634e; }
 
 #notificaciones-estado {
   flex: 1 1 180px;
+  color: #385466;
+  font-size: 12px;
 }
+#notificaciones-estado:empty { display: none; }
 
 .notificaciones-lista {
   overflow: auto;
@@ -187,7 +206,15 @@
 .alerta-stock {
   margin: 0;
   padding: 12px 0;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid #dce5e9;
+}
+.alerta-stock:last-child { border-bottom: 0; }
+
+.alerta-stock-resumen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(204px, 46%);
+  align-items: center;
+  gap: 8px;
 }
 
 .alerta-stock h3 {
@@ -201,39 +228,121 @@
   font-size: 12px;
 }
 
-.alerta-stock .alerta-urgencia {
-  color: #a33a23;
-  font-weight: 650;
+.alerta-stock-metricas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  text-align: center;
 }
+.alerta-stock-metricas > div { padding: 0 2px; border-left: 1px solid #dce5e9; }
+.alerta-stock-metricas dt { font-size: 11px; color: #526b7b; }
+.alerta-stock-metricas dd { margin: 3px 0 0; font-size: 12px; font-weight: 700;
+  font-variant-numeric: tabular-nums; }
 
 .alerta-stock-acciones {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: center;
   gap: 8px;
   margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #eef6f3;
 }
+.alerta-stock-faltante { margin-right: auto; color: #09634e; font-size: 12px; }
+.alerta-stock-acciones button { border-color: #84b9aa; color: #09634e; font-weight: 650; }
 
 .alerta-stock-acciones label {
-  display: grid;
-  gap: 4px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
 }
 
 .alerta-stock-acciones input {
   box-sizing: border-box;
-  width: 80px;
+  width: 64px;
   min-height: 34px;
   padding: 4px 8px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
 }
-/* Tabla de Control de Stock */
-.stock-tabla {
-  border-collapse: separate;
-  border-spacing: 0;
-  font-variant-numeric: tabular-nums;
+@media (max-width: 420px) {
+  .alerta-stock-resumen { grid-template-columns: 1fr; }
 }
+/* Disposición de Control de Stock */
+.pagina-stock {
+  --bg: #ebf1f3;
+  --ink: #162d39;
+  --line: #d4dfe5;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.pagina-stock main { padding: 12px clamp(12px, 1.6vw, 24px) 8px; }
+.pagina-stock .encabezado-pagina .brand > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.pagina-stock .stock-acciones { margin-left: auto; }
+.pagina-stock:has(#app.oculto) .stock-acciones { display: none; }
+.pagina-stock .stock-filtros,
+.pagina-stock .tabla-wrap {
+  border-radius: 6px;
+  box-shadow: none;
+}
+.stock-filtros { margin-bottom: 11px; padding: 6px 9px; }
+.stock-busqueda, .stock-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.stock-filtros #f-buscar { width: 181px; min-width: 0; max-width: 100%; height: 33px; }
+.stock-filtros #f-buscar::placeholder { color: #526b7b; }
+.stock-filtros .chip {
+  padding: 4px 9px;
+  border-color: var(--line);
+  color: #385466;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.stock-filtros .chip.act { background: #162d39; border-color: #162d39; color: #fff; }
+.stock-acciones .btn-sec {
+  min-height: 33px;
+  border-color: var(--line);
+  color: #294a5b;
+  font-size: 11.5px;
+}
+#b-cargar {
+  padding-inline: 15px;
+  border-color: #09634e;
+  background: #09634e;
+  color: #fff;
+  font-weight: 700;
+}
+#b-cargar:hover { background: #075342; }
+#b-carrito { font-weight: 700; }
+#cart-n { margin-left: 4px; }
+#estado-carga { margin-top: 8px; color: #526b7b; font-size: 12px; }
+#estado-carga:empty { display: none; }
+.pagina-stock .tabla-wrap { max-height: 69vh; }
+.stock-tabla .pill { border-radius: 7px; text-transform: none; padding: 3px 10px; }
+.stock-pie { padding: 7px 2px 0; color: #526b7b; font-size: 11.5px; }
+.stock-solicitudes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 6px 2px 0;
+  color: #526b7b;
+  font-size: 13px;
+}
+.stock-solicitudes h2 { margin: 0; color: #294a5b; font-size: inherit; }
+#solicitudes { min-width: 0; max-width: 100%; overflow-x: auto; }
+#solicitudes:has(.mini-tabla) { flex-basis: 100%; }
 
 .stock-tabla th:nth-child(3),
 .stock-tabla td.nom {
@@ -248,32 +357,44 @@
 .stock-tabla td.nom {
   z-index: 1;
   background: #fff;
-  min-width: 220px;
-  font-weight: 550;
-  box-shadow: 1px 0 #e2e8f0;
 }
 
 .stock-tabla tbody tr:hover td.nom {
   background: #f8fafc;
 }
 
-.stock-tabla .cod,
-.stock-tabla .fam {
-  color: #536779;
+.stock-seleccionar {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
+.stock-seleccionar:hover { text-decoration: underline; }
+.stock-tabla tbody tr.stock-seleccionada > td { background: #dceee8; }
+.stock-tabla tbody tr.stock-seleccionada > td.nom { box-shadow: inset 3px 0 #096953; }
+#b-excluir-stock { color: #9f2424; border-color: #e6b8b8; }
+#b-excluir-stock:disabled { opacity: .55; cursor: wait; }
 
 .stock-tabla .sel-mes {
-  width: 110px;
+  width: 74px;
+  min-width: 0;
+  padding: 2px 0;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
 }
 
-.stock-tabla th:nth-child(6),
-.stock-tabla th:nth-child(7) {
-  width: 118px;
+.stock-tabla th:has(.sel-mes) {
+  width: 1%;
+  padding-inline: 3px;
 }
 
 .stock-tabla th:nth-child(n+9):nth-child(-n+11),
 .stock-tabla td.stock-dato {
-  background: #f5f9f8;
+  background: #eef6f4;
 }
 
 .stock-tabla td.stock-cero {
@@ -285,7 +406,7 @@
 }
 
 .stock-tabla .stock-col-carrito {
-  min-width: 112px;
+  width: 1%;
 }
 
 .stock-tabla .btn-add.en-carrito {
@@ -306,44 +427,52 @@
 }
 </style>
 </head>
-<body>
+<body class="pagina-stock con-menu-lateral">
 
-<header class="topbar">
-  <div class="brand">
-    <div>
-      <h1>Control de Stock</h1>
-      <p id="sub">Cargando…</p>
-    </div>
-  </div>
-  <nav>
+<details class="menu-lateral" open>
+  <summary>Gestión de EPPs</summary>
+  <nav aria-label="Navegación principal">
     <a href="index.html">Matriz</a>
     <a href="consumo.html">Consumo por persona</a>
     <a href="epps.html">Catálogo EPPs</a>
-    <a href="stock.html" class="activo">Stock</a>
-    <button id="b-notificaciones" class="nav-notificaciones" type="button"
-        aria-label="Notificaciones de stock"
-        aria-haspopup="dialog" aria-controls="notificaciones" disabled>
-  <svg width="19" height="19" viewBox="0 0 24 24" fill="none"
-       stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
-       stroke-linejoin="round" aria-hidden="true">
-    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
-    <path d="M10 21h4"/>
-  </svg>
-  <span id="notificaciones-n" class="notificaciones-conteo" hidden></span>
-</button>
+    <a href="stock.html" class="activo" aria-current="page">Stock</a>
     <a href="actualizar.html">Actualizar datos</a>
-    <details class="nav-mas">
+    <details class="menu-lateral-mas">
       <summary>Más</summary>
-      <div class="lista">
-        <a href="uniformes.html">Matriz Uniformes</a>
-        <a href="consumo_uniformes.html">Consumo Uniformes</a>
-        <a href="actualizar_uniformes.html">Actualizar Uniformes</a>
-      </div>
+      <a href="uniformes.html">Matriz Uniformes</a>
+      <a href="consumo_uniformes.html">Consumo Uniformes</a>
+      <a href="actualizar_uniformes.html">Actualizar Uniformes</a>
     </details>
   </nav>
-</header>
+</details>
 
 <main>
+  <header class="encabezado-pagina">
+    <div class="brand">
+      <div>
+        <h1>Control de Stock</h1>
+        <p id="sub">Cargando…</p>
+      </div>
+    </div>
+    <div class="stock-acciones">
+      <button id="b-cargar" class="btn-sec" type="button">Cargar stock</button>
+      <button id="b-exportar" class="btn-sec" type="button">CSV</button>
+      <button id="b-carrito" class="btn-sec" type="button">
+        Carrito <span id="cart-n">0</span>
+      </button>
+    </div>
+    <button id="b-notificaciones" class="nav-notificaciones" type="button"
+       aria-label="Notificaciones de stock"
+       aria-haspopup="dialog" aria-controls="notificaciones" disabled>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+        <path d="M10 21h4"/>
+      </svg>
+      <span id="notificaciones-n" class="notificaciones-conteo" hidden></span>
+    </button>
+  </header>
 
   <div id="cargando" class="card cargando">
     <div class="spinner"></div>
@@ -356,32 +485,23 @@
       Todavía no hay ningún corte de stock cargado. Subí el Excel de SAP para empezar.
     </div>
 
-    <section class="card" style="margin-bottom:12px">
-      <div class="barra">
-        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-          <input type="text" id="f-buscar" placeholder="Buscar EPP…" spellcheck="false"
-                 style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;width:230px">
-          <div class="chips" id="chips">
-            <button class="chip act" data-f="todos" type="button">Todos</button>
-            <button class="chip" data-f="rojo" type="button">Rojo</button>
-            <button class="chip" data-f="ambar" type="button">Ámbar</button>
-            <button class="chip" data-f="verde" type="button">Verde</button>
-            <button class="chip" data-f="sin_consumo" type="button">Sin consumo</button>
-          </div>
+    <section class="card stock-filtros">
+      <div class="stock-busqueda">
+        <input type="text" id="f-buscar" placeholder="Buscar EPP…" aria-label="Buscar EPP" spellcheck="false">
+        <div class="chips" id="chips">
+          <button class="chip act" data-f="todos" type="button">Todos</button>
+          <button class="chip" data-f="rojo" type="button">Rojo</button>
+          <button class="chip" data-f="ambar" type="button">Ámbar</button>
+          <button class="chip" data-f="verde" type="button">Verde</button>
+          <button class="chip" data-f="sin_consumo" type="button">Sin consumo</button>
         </div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button id="b-cargar" class="btn-primario" type="button">Cargar stock</button>
-          <button id="b-exportar" class="btn-sec" type="button">CSV</button>
-          <button id="b-carrito" class="btn-sec" type="button" style="font-weight:700">
-            Carrito <span id="cart-n" class="badge-sol" style="background:#0f172a;color:#fff">0</span>
-          </button>
-        </div>
+        <button id="b-excluir-stock" class="btn-sec oculto" type="button">Dar de baja EPP</button>
       </div>
-      <div id="estado-carga" style="font-size:12px;color:#64748b;margin-top:8px"></div>
+      <div id="estado-carga"></div>
       <input type="file" id="f-archivo" accept=".xlsx,.xls" class="oculto">
     </section>
 
-    <div class="tabla-wrap" style="max-height: 70vh; overflow: auto">
+    <div class="tabla-wrap">
       <table class="stock-tabla">
         <thead>
           <tr>
@@ -398,20 +518,18 @@
             <th title="Doble clic para editar">A solicitar</th>
             <th>Monto</th>
             <th>Solicitud</th>
-            <th style="width:34px"></th>
+            <th class="stock-col-carrito" aria-label="Acción de carrito"></th>
           </tr>
         </thead>
         <tbody id="cuerpo"></tbody>
       </table>
     </div>
 
-    <div class="pie">
-      <div id="contador" style="color:#94a3b8"></div>
-    </div>
+    <div id="contador" class="stock-pie"></div>
 
-    <section class="card" style="margin-top:16px">
-      <h2 style="margin:0 0 10px;font-size:15px">Solicitudes</h2>
-      <div id="solicitudes" style="font-size:13px;color:#64748b">Sin solicitudes.</div>
+    <section class="stock-solicitudes">
+      <h2>Solicitudes</h2>
+      <div id="solicitudes">Sin solicitudes registradas</div>
     </section>
 
   </div>
@@ -419,7 +537,13 @@
 <dialog id="notificaciones" class="notificaciones"
         aria-labelledby="notificaciones-titulo">
   <header class="notificaciones-cabecera">
-    <h2 id="notificaciones-titulo">Alertas de stock</h2>
+    <h2 id="notificaciones-titulo">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>
+      </svg>
+      Alertas de stock
+    </h2>
     <form method="dialog">
       <button class="btn-sec" type="submit">Cerrar</button>
     </form>
@@ -442,10 +566,12 @@
   <div class="cart-b" id="cart-lista"></div>
   <div class="cart-f">
     <div class="cart-tot"><span>Total</span><span id="cart-total">S/ 0,00</span></div>
-    <button id="b-copiar" class="btn-primario" type="button" style="margin-bottom:8px">Copiar para SAP</button>
-    <button id="b-marcar" class="btn-sec" type="button" style="margin-bottom:8px">Marcar solped creada</button>
-    <button id="b-columnas" class="btn-sec" type="button" style="width:100%;margin-bottom:8px">Columnas para SAP</button>
-    <button id="b-vaciar" class="btn-sec" type="button" style="width:100%;color:#b91c1c;border-color:#fecaca">Vaciar carrito</button>
+    <button id="b-copiar" class="btn-primario" type="button">Copiar para SAP</button>
+    <button id="b-marcar" class="btn-sec" type="button">Marcar solped creada</button>
+    <div class="cart-secundarias">
+      <button id="b-columnas" class="btn-sec" type="button">Columnas para SAP</button>
+      <button id="b-vaciar" class="btn-sec" type="button">Vaciar carrito</button>
+    </div>
   </div>
 </aside>
 
@@ -464,6 +590,6 @@
 <script src="js/vendor/xlsx.full.min.js"></script>
 <script src="js/config.js"></script>
 <script src="js/notificaciones-nav.js?v=1"></script>
-<script src="js/stock.js?v=3.0.3"></script>
+<script src="js/stock.js?v=3.0.7"></script>
 </body>
 </html>

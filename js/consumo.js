@@ -343,9 +343,12 @@
       const persona = lista[i];
       if (!det || !persona) return;
 
-      if (!det.classList.contains('oculto')) {
+      if (tr.classList.contains('abierta')) {
         det.classList.add('oculto');
         tr.classList.remove('abierta');
+        while (det.nextElementSibling?.classList.contains('detalle-epp')) {
+          det.nextElementSibling.remove();
+        }
         return;
       }
 
@@ -355,16 +358,27 @@
       // El detalle (materiales por mes) se pide recién ahora, no en la carga inicial
       if (!persona.items.length) {
         det.querySelector('td').innerHTML = '<div class="detalle-in">Cargando detalle…</div>';
+        if (det.dataset.cargando) return;
+        det.dataset.cargando = '1';
         try {
           persona.items = await Datos.consumoDetalle(persona.dni);
         } catch (err) {
           det.querySelector('td').innerHTML =
             '<div class="detalle-in vacio">No se pudo cargar el detalle. ' + U.esc(err.message) + '</div>';
           return;
+        } finally {
+          delete det.dataset.cargando;
         }
       }
 
-      det.querySelector('td').innerHTML = detalleHTML(persona, meses);
+      if (!tr.classList.contains('abierta')) return;
+      const filas = detalleHTML(persona, meses);
+      if (filas) {
+        det.classList.add('oculto');
+        det.insertAdjacentHTML('afterend', filas);
+      } else {
+        det.querySelector('td').innerHTML = '<div class="detalle-in vacio">Sin detalle en los meses seleccionados.</div>';
+      }
     };
   }
 
@@ -381,9 +395,7 @@
       return meses.some(m => (it.meses[m] || 0) > 0);
     });
 
-    if (!items.length) return '<div class="detalle-in vacio">Sin detalle en los meses seleccionados.</div>';
-
-    const filas = items.map(function (it) {
+    return items.map(function (it) {
       const col = porMaterial.get(it.m) || { d: it.m, fn: '', f: 'OTROS', p: 0, u: '' };
       const celdas = meses.map(function (m) {
         const v = it.meses[m] || 0;
@@ -394,8 +406,8 @@
         ? meses.reduce((acc, m) => acc + (it.meses[m] || 0), 0)
         : it.v;
 
-      return '<tr>' +
-        '<td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;' +
+      return '<tr class="detalle-epp">' +
+        '<td title="' + U.esc(col.d) + '"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;' +
           'background:' + U.color(col.f) + ';margin-right:7px"></span>' +
           U.esc(col.d) +
           '<span style="color:#94a3b8;font-size:11px"> · ' + U.esc(col.fn) + '</span></td>' +
@@ -403,7 +415,6 @@
         '<td style="font-weight:600">' + U.soles(tot) + '</td></tr>';
     }).join('');
 
-    return '<div class="detalle-in"><table class="det"><tbody>' + filas + '</tbody></table></div>';
   }
    /* ---------------- LÓGICA DE RANKING (Navegación y Filtros) ---------------- */
   
